@@ -13,8 +13,8 @@ import {
   SessionManager,
   createAgentSession,
   getAgentDir,
-} from "@PI_NODE_MODULES@/@earendil-works/pi-coding-agent/index.js";
-import { Type } from "@PI_NODE_MODULES@/typebox/build/index.mjs";
+} from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 
 import {
   applyNativeWebSearch,
@@ -24,7 +24,7 @@ import {
   formatSubagentProgressStatus,
   formatSubagentProgressUpdate,
   normalizeSubagentInput,
-} from "@PI_SUBAGENTS_CORE@";
+} from "./core.ts";
 
 const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
 const STATUS_KEY = "subagents";

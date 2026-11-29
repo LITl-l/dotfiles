@@ -1,28 +1,35 @@
 { pkgs, lib, ... }:
 
+let
+  # Tests stay in the repo; only the files pi loads are linked.
+  piExtensionDir = name: lib.fileset.toSource {
+    root = ../pi + "/${name}";
+    fileset = lib.fileset.unions [
+      (../pi + "/${name}/index.ts")
+      (../pi + "/${name}/core.ts")
+    ];
+  };
+in
 {
   # Pi coding-agent compatibility defaults for users migrating from Claude Code.
-  # The extension imports pi's bundled libraries by absolute Nix store path, so it
-  # does not depend on globally installed node packages or a local node_modules.
-  home.file.".pi/agent/extensions/claude-vim.ts".text = builtins.replaceStrings
-    [ "@PI_NODE_MODULES@" ]
-    [ "${pkgs.pi-coding-agent}/lib/node_modules" ]
-    (builtins.readFile ../pi/claude-vim.ts);
+  # Extensions import pi's public APIs by bare specifier, which pi's loader
+  # aliases to its own entry points; assistant-insight reaches into dist/
+  # internals the loader does not alias, so it still gets store paths spliced in.
+  #
+  # Multi-file extensions come from one source directory: pi loads an extension
+  # from its resolved real path, so a per-file home.file puts index.ts alone in
+  # its own store path with no ./core.ts beside it. recursive keeps the target a
+  # real directory, which HM would otherwise refuse to replace with a symlink.
+  home.file.".pi/agent/extensions/claude-vim.ts".source = ../pi/claude-vim.ts;
   home.file.".pi/agent/extensions/agent-compat.ts".source = ../pi/agent-compat.ts;
   home.file.".pi/agent/extensions/assistant-insight/index.ts".text = builtins.replaceStrings
     [ "@PI_NODE_MODULES@" "@PI_ASSISTANT_INSIGHT_CORE@" ]
     [ "${pkgs.pi-coding-agent}/lib/node_modules" "${../pi/assistant-insight/core.ts}" ]
     (builtins.readFile ../pi/assistant-insight/index.ts);
   home.file.".pi/agent/extensions/assistant-insight/core.ts".source = ../pi/assistant-insight/core.ts;
-  home.file.".pi/agent/extensions/goal/index.ts".source = ../pi/goal/index.ts;
-  home.file.".pi/agent/extensions/goal/core.ts".source = ../pi/goal/core.ts;
-  home.file.".pi/agent/extensions/auto-model-router/index.ts".source = ../pi/auto-model-router/index.ts;
-  home.file.".pi/agent/extensions/auto-model-router/core.ts".source = ../pi/auto-model-router/core.ts;
-  home.file.".pi/agent/extensions/subagents/index.ts".text = builtins.replaceStrings
-    [ "@PI_NODE_MODULES@" "@PI_SUBAGENTS_CORE@" ]
-    [ "${pkgs.pi-coding-agent}/lib/node_modules" "${../pi/subagents/core.ts}" ]
-    (builtins.readFile ../pi/subagents/index.ts);
-  home.file.".pi/agent/extensions/subagents/core.ts".source = ../pi/subagents/core.ts;
+  home.file.".pi/agent/extensions/goal" = { source = piExtensionDir "goal"; recursive = true; };
+  home.file.".pi/agent/extensions/auto-model-router" = { source = piExtensionDir "auto-model-router"; recursive = true; };
+  home.file.".pi/agent/extensions/subagents" = { source = piExtensionDir "subagents"; recursive = true; };
 
   # Reuse global Claude Code instructions as pi global instructions. Pi also
   # discovers project AGENTS.md/CLAUDE.md files automatically.
