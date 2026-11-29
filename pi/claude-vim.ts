@@ -6,11 +6,11 @@
  */
 
 // @ts-nocheck
-// Home Manager replaces @PI_NODE_MODULES@ with pkgs.pi-coding-agent's bundled
-// node_modules path, so this extension does not need globally installed node
-// packages or a project-local npm install.
-import { CustomEditor } from "@PI_NODE_MODULES@/@earendil-works/pi-coding-agent/index.js";
-import { matchesKey, truncateToWidth, visibleWidth } from "@PI_NODE_MODULES@/@earendil-works/pi-tui/index.js";
+// Bare specifiers, not store paths: pi's extension loader aliases them to the
+// running pi's own entry points, so the extension shares pi's module instances
+// and survives package-layout changes (1.7.0 ships no root index.js).
+import { CustomEditor } from "@earendil-works/pi-coding-agent";
+import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const key = {
   left: "\x1b[D",
