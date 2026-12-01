@@ -254,12 +254,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # nixos@wsl serves llama.cpp with cudaSupport. CUDA is unfree, so
+      # cache.nixos.org never has it and this job would compile it from source;
+      # the same cache nixos/configuration.nix trusts on the host serves it.
+      # Only this job builds that closure -- the flake's checks do not.
       - name: Install Nix
         uses: cachix/install-nix-action@v25
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
             accept-flake-config = true
+            extra-substituters = https://cache.nixos-cuda.org
+            extra-trusted-public-keys = cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M=
 
       - name: Setup Cachix
         uses: cachix/cachix-action@v14
