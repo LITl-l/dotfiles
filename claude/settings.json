@@ -224,7 +224,6 @@
       "/home/nixos/.config/dotfiles"
     ]
   },
-  "model": "claude-opus-5",
   "hooks": {
     "PreToolUse": [
       {
@@ -329,6 +328,11 @@
   },
   "feedbackDrafts": "notify",
   "effortLevel": "high",
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "autoCompactWindow": 400000
+    }
+  },
   "askUserQuestionTimeout": "never",
   "dialogExpiry": "never",
   "timeFormat": "24-hour",
