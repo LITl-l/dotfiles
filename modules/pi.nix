@@ -9,6 +9,12 @@ let
       (../pi + "/${name}/core.ts")
     ];
   };
+
+  # llama-server only runs where modules/llama-cpp.nix enables it; elsewhere
+  # pi keeps the user's own default and gets no provider pointing at nothing.
+  localLlama = pkgs.stdenv.hostPlatform.isLinux;
+  piSettings = lib.concatStringsSep " | " ([ ''.theme = "claude-code"'' ".enableSkillCommands = true" ]
+    ++ lib.optionals localLlama [ ''.defaultProvider = "local-llama"'' ''.defaultModel = "bonsai-2.5-27b"'' ]);
 in
 {
   # Pi coding-agent compatibility defaults for users migrating from Claude Code.
@@ -53,19 +59,22 @@ in
     }
   '';
 
-  # Keep existing pi settings/auth intact, but select the Claude Code-like theme.
-  home.activation.setPiClaudeCodeTheme = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+  # Keep existing pi settings/auth intact, but select the Claude Code-like theme
+  # and, where llama-server runs, start on the local Bonsai model.
+  # defaultThinkingLevel stays user-owned: local-llama maps every level it keeps
+  # visible to an effort Bonsai accepts.
+  home.activation.setPiSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     settings="$HOME/.pi/agent/settings.json"
 
     if [ -n "''${DRY_RUN:-}" ]; then
-      echo "Would update $settings with the Claude Code-like pi theme"
+      echo "Would update $settings with the Claude Code-like pi theme${lib.optionalString localLlama " and local-llama default model"}"
     else
       mkdir -p "$HOME/.pi/agent"
 
       if [ -s "$settings" ]; then
-        ${pkgs.jq}/bin/jq '.theme = "claude-code" | .enableSkillCommands = true' "$settings" > "$settings.tmp"
+        ${pkgs.jq}/bin/jq '${piSettings}' "$settings" > "$settings.tmp"
       else
-        ${pkgs.jq}/bin/jq -n '{ theme: "claude-code", enableSkillCommands: true }' > "$settings.tmp"
+        ${pkgs.jq}/bin/jq -n '${piSettings}' > "$settings.tmp"
       fi
 
       mv "$settings.tmp" "$settings"
@@ -77,8 +86,8 @@ in
   #   1. Bump the OpenAI Codex GPT-5.4/GPT-5.5 context window from pi's default
   #      272K to the experimental 1M-token window.
   #   2. Register a `local-llama` provider that points at the llama-server user
-  #      service (see modules/llama-cpp.nix) serving Bonsai 27B as an
-  #      OpenAI-compatible endpoint on 127.0.0.1:8080.
+  #      service (see modules/llama-cpp.nix) serving Bonsai 2.5 27B as an
+  #      OpenAI-compatible endpoint on 127.0.0.1:8080, on hosts that run it.
   # Existing custom providers or model settings are preserved.
   home.activation.setPiCodexContextWindow = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         models="$HOME/.pi/agent/models.json"
@@ -88,7 +97,7 @@ in
         else
           mkdir -p "$HOME/.pi/agent"
 
-          MODELS_PATH="$models" ${pkgs.nodejs}/bin/node --input-type=module <<'NODE'
+          MODELS_PATH="$models" LOCAL_LLAMA=${if localLlama then "1" else "0"} ${pkgs.nodejs}/bin/node --input-type=module <<'NODE'
     import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
     const modelsPath = process.env.MODELS_PATH;
@@ -127,17 +136,50 @@ in
       };
     }
 
-    const existingLocal = config.providers["local-llama"];
-    const localBase = (existingLocal && typeof existingLocal === "object" && !Array.isArray(existingLocal)) ? existingLocal : {};
-    const existingModels = Array.isArray(localBase.models) ? localBase.models : [];
-    const hasBonsai = existingModels.some((m) => m && typeof m === "object" && m.id === "bonsai-27b");
-    config.providers["local-llama"] = {
-      ...localBase,
-      api: "openai-completions",
-      apiKey: "local",
-      baseUrl: "http://127.0.0.1:8080/v1",
-      models: hasBonsai ? existingModels : [...existingModels, { id: "bonsai-27b" }],
+    // Nix owns the Bonsai entry, so it is rewritten whole; the pre-2.5
+    // bonsai-27b entry is dropped because llama-server no longer serves it.
+    // Other models a user added to local-llama are kept.
+    const bonsai = {
+      id: "bonsai-2.5-27b",
+      name: "Bonsai 2.5 27B (local)",
+      reasoning: true,
+      // The chat template accepts low, medium and xhigh; minimal, high and
+      // max raise a template error, so pi must not offer them.
+      thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: null, xhigh: "xhigh" },
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 65536,
+      maxTokens: 16384,
+      compat: {
+        supportsStore: false,
+        supportsDeveloperRole: false,
+        supportsReasoningEffort: false,
+        supportsUsageInStreaming: true,
+        supportsStrictMode: false,
+        maxTokensField: "max_tokens",
+        // Effort goes to the template as a kwarg, which llama-server passes
+        // through verbatim; enable_thinking=false is the template's off switch.
+        thinkingFormat: "chat-template",
+        chatTemplateKwargs: {
+          enable_thinking: { $var: "thinking.enabled" },
+          reasoning_effort: { $var: "thinking.effort", omitWhenOff: true },
+          preserve_thinking: true,
+        },
+      },
     };
+    if (process.env.LOCAL_LLAMA === "1") {
+      const existingLocal = config.providers["local-llama"];
+      const localBase = (existingLocal && typeof existingLocal === "object" && !Array.isArray(existingLocal)) ? existingLocal : {};
+      const existingModels = Array.isArray(localBase.models) ? localBase.models : [];
+      const otherModels = existingModels.filter((m) => !(m && typeof m === "object" && (m.id === "bonsai-27b" || m.id === bonsai.id)));
+      config.providers["local-llama"] = {
+        ...localBase,
+        api: "openai-completions",
+        apiKey: "local",
+        baseUrl: "http://127.0.0.1:8080/v1",
+        models: [...otherModels, bonsai],
+      };
+    }
 
     writeFileSync(modelsPath + ".tmp", JSON.stringify(config, null, 2) + "\n");
     NODE
