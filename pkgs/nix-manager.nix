@@ -34,23 +34,28 @@ writeShellScriptBin "nix-manager" ''
       echo -e "''${YELLOW}⚠''${NC} $1"
   }
 
-  # Function to detect the current user and system
+  # Function to detect the current user and system. The flake has only
+  # user@linux, user@wsl, nixos@wsl and user@darwin, so the login name matters
+  # only to tell the NixOS-WSL user apart.
   detect_configuration() {
-      local username=$(whoami)
-      local system=$(uname -s)
+      local username system
+      username=$(whoami)
+      system=$(uname -s)
 
-      # Determine configuration name based on user and system
       if [[ "$system" == "Linux" ]]; then
-          # Check if running in WSL
           if grep -qi microsoft /proc/version 2>/dev/null; then
-              echo "''${username}@wsl"
+              if [[ "$username" == "nixos" ]]; then
+                  echo "nixos@wsl"
+              else
+                  echo "user@wsl"
+              fi
           else
-              echo "''${username}@linux"
+              echo "user@linux"
           fi
       elif [[ "$system" == "Darwin" ]]; then
-          echo "''${username}@darwin"
+          echo "user@darwin"
       else
-          print_error "Unsupported system: $system"
+          print_error "Unsupported system: $system" >&2
           exit 1
       fi
   }
@@ -73,7 +78,13 @@ writeShellScriptBin "nix-manager" ''
       if [[ -e /dev/dxg && -e /usr/lib/wsl/lib/libcuda.so.1 ]]; then
           return 0
       fi
-      compgen -G '/proc/driver/nvidia/gpus/*' >/dev/null
+      # A glob, not compgen: the non-interactive bash this script runs under
+      # has no compgen builtin.
+      local gpu
+      for gpu in /proc/driver/nvidia/gpus/*; do
+          [[ -e "$gpu" ]] && return 0
+      done
+      return 1
   }
 
   # Run before anything that fetches: decide whether CUDA builds are wanted.
@@ -123,6 +134,7 @@ writeShellScriptBin "nix-manager" ''
 
   COMMANDS:
       rebuild, switch     Rebuild and switch to the new configuration
+      build               Build the activation package into ./result, no switch
       update              Update flake inputs and rebuild
       clean               Run garbage collection
       list                List available configurations
@@ -187,6 +199,20 @@ writeShellScriptBin "nix-manager" ''
       print_success "Flake updated successfully"
   }
 
+  # Build the activation package only (./result), for CI and dry runs
+  build_config() {
+      local config_name=$1
+
+      print_info "Building home-manager configuration: ''${config_name}"
+      if ! config_exists "$config_name"; then
+          print_error "Configuration ''${config_name} not found in flake"
+          exit 1
+      fi
+      ${nix}/bin/nix build "''${DOTFILES_PATH}#homeConfigurations.\"''${config_name}\".activationPackage" \
+          --print-build-logs
+      print_success "Built: $(readlink -f result)"
+  }
+
   # Function to rebuild home-manager configuration
   rebuild_config() {
       local config_name=$1
@@ -241,6 +267,10 @@ writeShellScriptBin "nix-manager" ''
   case "$1" in
       rebuild|switch)
           ACTION="rebuild"
+          shift
+          ;;
+      build)
+          ACTION="build"
           shift
           ;;
       update)
@@ -308,7 +338,7 @@ writeShellScriptBin "nix-manager" ''
       clean)
           clean_system
           ;;
-      rebuild|update)
+      rebuild|update|build)
           # GPU first: it decides which configuration gets fetched and built.
           resolve_gpu
 
@@ -325,8 +355,11 @@ writeShellScriptBin "nix-manager" ''
 
           CONFIG_NAME=$(select_gpu_configuration "$CONFIG_NAME")
 
-          # Rebuild configuration
-          rebuild_config "$CONFIG_NAME"
+          if [[ "$ACTION" == "build" ]]; then
+              build_config "$CONFIG_NAME"
+          else
+              rebuild_config "$CONFIG_NAME"
+          fi
           ;;
   esac
 ''

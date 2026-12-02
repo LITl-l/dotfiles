@@ -8,6 +8,8 @@ on:
       - 'flake.nix'
       - 'flake.lock'
       - 'modules/**'
+      # install.sh builds through nix-manager
+      - 'pkgs/nix-manager.nix'
       - '.github/workflows/install-verify.yml'
   pull_request:
     branches: [ main, develop ]
@@ -16,6 +18,8 @@ on:
       - 'flake.nix'
       - 'flake.lock'
       - 'modules/**'
+      # install.sh builds through nix-manager
+      - 'pkgs/nix-manager.nix'
       - '.github/workflows/install-verify.yml'
   workflow_dispatch:
 

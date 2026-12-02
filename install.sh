@@ -32,36 +32,6 @@ log_warning() {
     echo -e "${YELLOW}[WARNING]${NC} $1"
 }
 
-# Detect OS
-detect_os() {
-    if [ -f /proc/version ] && grep -qi microsoft /proc/version; then
-        echo "wsl"
-    elif [ "$(uname)" = "Darwin" ]; then
-        echo "darwin"
-    elif [ "$(uname)" = "Linux" ]; then
-        echo "linux"
-    else
-        echo "unknown"
-    fi
-}
-
-# Detect system architecture
-detect_arch() {
-    local arch
-    arch=$(uname -m)
-    case "$arch" in
-        x86_64)
-            echo "x86_64"
-            ;;
-        aarch64|arm64)
-            echo "aarch64"
-            ;;
-        *)
-            echo "unknown"
-            ;;
-    esac
-}
-
 # Check if Nix is installed
 check_nix() {
     if command -v nix >/dev/null 2>&1; then
@@ -137,146 +107,39 @@ install_home_manager() {
     log_success "Home Manager setup complete"
 }
 
-# Whether this machine has an NVIDIA GPU the CUDA llama.cpp build can use.
-# nvidia-smi is authoritative when present; on WSL2 it is not on PATH but sits
-# in /usr/lib/wsl/lib next to libcuda, which the Windows driver puts there.
-detect_nvidia_gpu() {
-    local smi out
-    for smi in nvidia-smi /usr/lib/wsl/lib/nvidia-smi; do
-        if command -v "$smi" >/dev/null 2>&1; then
-            # Captured, not piped into grep -q: under pipefail an early grep
-            # exit can SIGPIPE nvidia-smi and read as "no GPU".
-            out=$("$smi" -L 2>/dev/null) || return 1
-            grep -q '^GPU ' <<<"$out"
-            return
-        fi
-    done
-    # No nvidia-smi: fall back to the driver's own traces.
-    if [ -e /dev/dxg ] && [ -e /usr/lib/wsl/lib/libcuda.so.1 ]; then
-        return 0
-    fi
-    compgen -G '/proc/driver/nvidia/gpus/*' >/dev/null
-}
-
-# Decide whether CUDA builds are wanted. Runs first, before anything fetches.
-# CUDA_MODE (auto|on|off) comes from --cuda / --no-cuda; sets HAS_GPU.
-HAS_GPU=""
-resolve_gpu() {
-    case "${CUDA_MODE:-auto}" in
-        on)  HAS_GPU=true;  log_info "CUDA forced on (--cuda)" ;;
-        off) HAS_GPU=false; log_info "CUDA forced off (--no-cuda)" ;;
-        *)
-            if detect_nvidia_gpu; then
-                HAS_GPU=true
-                log_info "NVIDIA GPU detected"
-            else
-                HAS_GPU=false
-                log_info "No NVIDIA GPU detected"
-            fi
-            ;;
-    esac
-}
-
-# Print the Home Manager configuration for this machine. Logs go to stderr so
-# the caller can capture the name.
-select_configuration() {
-    local os_type username config
-    os_type=$(detect_os)
-    username=$(whoami)
-
-    case "$os_type" in
-        wsl)
-            # Use username-specific config if available (nixos@wsl or user@wsl)
-            if [ "$username" = "nixos" ]; then
-                config="nixos@wsl"
-                log_info "Detected WSL2 environment (NixOS user)" >&2
-            else
-                config="user@wsl"
-                log_info "Detected WSL2 environment" >&2
-            fi
-            ;;
-        darwin)
-            config="user@darwin"
-            log_info "Detected macOS environment" >&2
-            ;;
-        linux)
-            config="user@linux"
-            log_info "Detected Linux environment" >&2
-            ;;
-        *)
-            log_error "Unsupported operating system" >&2
-            exit 1
-            ;;
-    esac
-
-    # A configuration that takes the CUDA build has a "<name>-cpu" sibling
-    # without it (flake.nix). With no GPU, use the sibling so the CUDA toolkit
-    # is never fetched.
-    if [ "$HAS_GPU" = false ] &&
-        [ "$(nix eval "$SCRIPT_DIR#homeConfigurations" \
-            --apply "c: builtins.hasAttr \"$config-cpu\" c" 2>/dev/null)" = true ]; then
-        log_warning "Using $config-cpu to skip the CUDA build" >&2
-        config="$config-cpu"
-    fi
-
-    echo "$config"
+# Every build and switch goes through nix-manager (pkgs/nix-manager.nix): it
+# picks the configuration for this machine, checks for an NVIDIA GPU before
+# anything is fetched, and uses the "-cpu" variant without one. It runs from
+# this checkout's flake rather than from PATH, so it exists on a first install
+# and is never older than the checkout.
+NM_FLAGS=()
+nix_manager() {
+    local command=$1
+    cd "$SCRIPT_DIR"
+    # ${arr[@]+...}: an empty array under `set -u` is an error in macOS's bash 3.2.
+    nix run "$SCRIPT_DIR#nix-manager" -- "$command" -p "$SCRIPT_DIR" ${NM_FLAGS[@]+"${NM_FLAGS[@]}"}
 }
 
 # Build and activate Home Manager configuration
 activate_configuration() {
     local skip_activation="${1:-false}"
-    local config
-    config=$(select_configuration)
 
-    log_info "Building Home Manager configuration: $config"
     log_info "This may take a while on first run..."
-
-    cd "$SCRIPT_DIR"
-
-    # Build the configuration
-    log_info "Building configuration..."
-    if ! nix build ".#homeConfigurations.\"$config\".activationPackage" --print-build-logs; then
-        log_error "Failed to build Home Manager configuration"
-        log_info "You can try manually with: nix build \".#homeConfigurations.\\\"$config\\\".activationPackage\""
-        exit 1
-    fi
-
-    # Activate the configuration (skip if build-only mode)
     if [ "$skip_activation" = "true" ]; then
+        if ! nix_manager build; then
+            log_error "Failed to build Home Manager configuration"
+            exit 1
+        fi
         log_success "Configuration built successfully (activation skipped)"
         log_info "Build result: $(readlink -f result)"
         return 0
     fi
 
-    log_info "Activating configuration..."
-    if ! ./result/activate; then
+    if ! nix_manager switch; then
         log_error "Failed to activate Home Manager configuration"
         exit 1
     fi
-
     log_success "Configuration activated successfully!"
-}
-
-# Update flake inputs
-update_flake() {
-    log_info "Updating flake inputs..."
-    cd "$SCRIPT_DIR"
-    nix flake update
-    log_success "Flake inputs updated"
-}
-
-# Switch to updated configuration
-rebuild_configuration() {
-    local config
-    config=$(select_configuration)
-
-    log_info "Rebuilding configuration: $config"
-    cd "$SCRIPT_DIR"
-
-    nix build ".#homeConfigurations.\"$config\".activationPackage" --print-build-logs
-    ./result/activate
-
-    log_success "Configuration rebuilt and activated!"
 }
 
 # Setup Fish as default shell
@@ -372,7 +235,8 @@ Options:
     --cuda              Keep the CUDA build even if no NVIDIA GPU is detected
     --no-cuda           Skip the CUDA build even if an NVIDIA GPU is detected
 
-The NVIDIA GPU check runs first, before the flake update. Without a GPU,
+Updating, rebuilding and installing all run nix-manager from this checkout.
+It checks for an NVIDIA GPU first, before the flake update; without one,
 nixos@wsl is replaced by nixos@wsl-cpu, so no CUDA packages are fetched.
 
 Examples:
@@ -418,12 +282,8 @@ main() {
                 build_only=true
                 shift
                 ;;
-            --cuda)
-                CUDA_MODE=on
-                shift
-                ;;
-            --no-cuda)
-                CUDA_MODE=off
+            --cuda|--no-cuda)
+                NM_FLAGS+=("$1")
                 shift
                 ;;
             *)
@@ -436,17 +296,13 @@ main() {
 
     # Handle update/rebuild modes
     if [ "$update_only" = true ]; then
-        # GPU first: it decides whether CUDA gets fetched at all.
-        resolve_gpu
-        update_flake
-        rebuild_configuration
+        nix_manager update
         log_success "Update complete!"
         exit 0
     fi
 
     if [ "$rebuild_only" = true ]; then
-        resolve_gpu
-        rebuild_configuration
+        nix_manager rebuild
         log_success "Rebuild complete!"
         exit 0
     fi
@@ -481,8 +337,6 @@ main() {
 
     # Install Home Manager (via flake)
     install_home_manager
-
-    resolve_gpu
 
     # Build and activate configuration
     activate_configuration "$build_only"

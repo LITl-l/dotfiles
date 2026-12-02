@@ -198,9 +198,9 @@ nix build .#homeConfigurations."nixos@wsl".activationPackage
 # Or use home-manager directly
 home-manager switch --flake .#nixos@wsl
 
-# Or update the usual way: it checks for an NVIDIA GPU before the flake
-# update and uses nixos@wsl-cpu when there is none, so no CUDA packages
-# are fetched (nix-manager update does the same)
+# Or update the usual way. install.sh runs nix-manager from this checkout,
+# which checks for an NVIDIA GPU before the flake update and uses
+# nixos@wsl-cpu when there is none, so no CUDA packages are fetched
 ./install.sh --update  # --cuda / --no-cuda override the detection
 ```
 
