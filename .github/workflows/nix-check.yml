@@ -272,9 +272,21 @@ jobs:
           sudo mkdir -p /home/nixos/.config/dotfiles/claude
           sudo cp -r claude/* /home/nixos/.config/dotfiles/claude/
 
+      # nixos@wsl serves llama.cpp with cudaSupport. CUDA is unfree, so
+      # cache.nixos.org never has it and this job would compile it from source;
+      # the same cache nixos/configuration.nix trusts on the host serves it.
+      # Only this job builds that closure -- the flake's checks do not.
+      #
+      # The cache is named here, not in extra_nix_config: `cachix use` above
+      # writes a plain `substituters =` to ~/.config/nix/nix.conf, which resets
+      # any `extra-substituters` from /etc/nix/nix.conf, and as a trusted user
+      # the runner's list then replaces the daemon's. Command-line flags apply
+      # last, so nothing earlier in the job can drop them.
       - name: Build nixos@wsl configuration
         run: |
           nix build .#homeConfigurations."nixos@wsl".activationPackage \
+            --extra-substituters https://cache.nixos-cuda.org \
+            --extra-trusted-public-keys cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M= \
             --print-build-logs \
             --show-trace
 

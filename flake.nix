@@ -107,6 +107,8 @@
               targets.genericLinux.enable = true;
               # WSL-specific settings
               dotfiles.hyprland.enable = true;
+              # RTX 5070 Ti; the other configs keep the CPU build.
+              dotfiles.llamaCpp.cuda.enable = true;
             }
           ];
           extraSpecialArgs = { inherit inputs; };
