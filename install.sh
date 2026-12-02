@@ -137,40 +137,96 @@ install_home_manager() {
     log_success "Home Manager setup complete"
 }
 
-# Build and activate Home Manager configuration
-activate_configuration() {
-    local skip_activation="${1:-false}"
-    local os_type arch username
-    os_type=$(detect_os)
-    arch=$(detect_arch)
-    username=$(whoami)
-    local config=""
+# Whether this machine has an NVIDIA GPU the CUDA llama.cpp build can use.
+# nvidia-smi is authoritative when present; on WSL2 it is not on PATH but sits
+# in /usr/lib/wsl/lib next to libcuda, which the Windows driver puts there.
+detect_nvidia_gpu() {
+    local smi out
+    for smi in nvidia-smi /usr/lib/wsl/lib/nvidia-smi; do
+        if command -v "$smi" >/dev/null 2>&1; then
+            # Captured, not piped into grep -q: under pipefail an early grep
+            # exit can SIGPIPE nvidia-smi and read as "no GPU".
+            out=$("$smi" -L 2>/dev/null) || return 1
+            grep -q '^GPU ' <<<"$out"
+            return
+        fi
+    done
+    # No nvidia-smi: fall back to the driver's own traces.
+    if [ -e /dev/dxg ] && [ -e /usr/lib/wsl/lib/libcuda.so.1 ]; then
+        return 0
+    fi
+    compgen -G '/proc/driver/nvidia/gpus/*' >/dev/null
+}
 
-    # Determine which configuration to use
+# Decide whether CUDA builds are wanted. Runs first, before anything fetches.
+# CUDA_MODE (auto|on|off) comes from --cuda / --no-cuda; sets HAS_GPU.
+HAS_GPU=""
+resolve_gpu() {
+    case "${CUDA_MODE:-auto}" in
+        on)  HAS_GPU=true;  log_info "CUDA forced on (--cuda)" ;;
+        off) HAS_GPU=false; log_info "CUDA forced off (--no-cuda)" ;;
+        *)
+            if detect_nvidia_gpu; then
+                HAS_GPU=true
+                log_info "NVIDIA GPU detected"
+            else
+                HAS_GPU=false
+                log_info "No NVIDIA GPU detected"
+            fi
+            ;;
+    esac
+}
+
+# Print the Home Manager configuration for this machine. Logs go to stderr so
+# the caller can capture the name.
+select_configuration() {
+    local os_type username config
+    os_type=$(detect_os)
+    username=$(whoami)
+
     case "$os_type" in
         wsl)
             # Use username-specific config if available (nixos@wsl or user@wsl)
             if [ "$username" = "nixos" ]; then
                 config="nixos@wsl"
-                log_info "Detected WSL2 environment (NixOS user)"
+                log_info "Detected WSL2 environment (NixOS user)" >&2
             else
                 config="user@wsl"
-                log_info "Detected WSL2 environment"
+                log_info "Detected WSL2 environment" >&2
             fi
             ;;
         darwin)
             config="user@darwin"
-            log_info "Detected macOS environment"
+            log_info "Detected macOS environment" >&2
             ;;
         linux)
             config="user@linux"
-            log_info "Detected Linux environment"
+            log_info "Detected Linux environment" >&2
             ;;
         *)
-            log_error "Unsupported operating system"
+            log_error "Unsupported operating system" >&2
             exit 1
             ;;
     esac
+
+    # A configuration that takes the CUDA build has a "<name>-cpu" sibling
+    # without it (flake.nix). With no GPU, use the sibling so the CUDA toolkit
+    # is never fetched.
+    if [ "$HAS_GPU" = false ] &&
+        [ "$(nix eval "$SCRIPT_DIR#homeConfigurations" \
+            --apply "c: builtins.hasAttr \"$config-cpu\" c" 2>/dev/null)" = true ]; then
+        log_warning "Using $config-cpu to skip the CUDA build" >&2
+        config="$config-cpu"
+    fi
+
+    echo "$config"
+}
+
+# Build and activate Home Manager configuration
+activate_configuration() {
+    local skip_activation="${1:-false}"
+    local config
+    config=$(select_configuration)
 
     log_info "Building Home Manager configuration: $config"
     log_info "This may take a while on first run..."
@@ -211,22 +267,8 @@ update_flake() {
 
 # Switch to updated configuration
 rebuild_configuration() {
-    local os_type username
-    os_type=$(detect_os)
-    username=$(whoami)
-    local config=""
-
-    case "$os_type" in
-        wsl)
-            if [ "$username" = "nixos" ]; then
-                config="nixos@wsl"
-            else
-                config="user@wsl"
-            fi
-            ;;
-        darwin) config="user@darwin" ;;
-        linux) config="user@linux" ;;
-    esac
+    local config
+    config=$(select_configuration)
 
     log_info "Rebuilding configuration: $config"
     cd "$SCRIPT_DIR"
@@ -295,7 +337,7 @@ show_post_install() {
     echo "   ${BLUE}    email = your.email@example.com${NC}"
     echo ""
     echo "3. Update your configuration anytime with:"
-    echo "   ${GREEN}cd ~/dotfiles && nix flake update && rebuild${NC}"
+    echo "   ${GREEN}./install.sh --update${NC}  (checks for an NVIDIA GPU first; none -> no CUDA)"
     echo ""
     echo "4. Or use the convenience alias:"
     echo "   ${GREEN}nix-rebuild${NC}"
@@ -327,6 +369,11 @@ Options:
     -r, --rebuild       Rebuild configuration without updating
     --no-shell-change   Skip changing default shell to Fish
     --build-only        Build configuration without activating (for CI/testing)
+    --cuda              Keep the CUDA build even if no NVIDIA GPU is detected
+    --no-cuda           Skip the CUDA build even if an NVIDIA GPU is detected
+
+The NVIDIA GPU check runs first, before the flake update. Without a GPU,
+nixos@wsl is replaced by nixos@wsl-cpu, so no CUDA packages are fetched.
 
 Examples:
     $0                  # Full installation
@@ -371,6 +418,14 @@ main() {
                 build_only=true
                 shift
                 ;;
+            --cuda)
+                CUDA_MODE=on
+                shift
+                ;;
+            --no-cuda)
+                CUDA_MODE=off
+                shift
+                ;;
             *)
                 log_error "Unknown option: $1"
                 show_usage
@@ -381,6 +436,8 @@ main() {
 
     # Handle update/rebuild modes
     if [ "$update_only" = true ]; then
+        # GPU first: it decides whether CUDA gets fetched at all.
+        resolve_gpu
         update_flake
         rebuild_configuration
         log_success "Update complete!"
@@ -388,6 +445,7 @@ main() {
     fi
 
     if [ "$rebuild_only" = true ]; then
+        resolve_gpu
         rebuild_configuration
         log_success "Rebuild complete!"
         exit 0
@@ -423,6 +481,8 @@ main() {
 
     # Install Home Manager (via flake)
     install_home_manager
+
+    resolve_gpu
 
     # Build and activate configuration
     activate_configuration "$build_only"
