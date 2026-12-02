@@ -242,8 +242,10 @@
       # Nix shortcuts
       rebuild = {
         description = "Rebuild home-manager configuration";
+        # Through nix-manager so the GPU check picks nixos@wsl-cpu on a
+        # machine without one; a bare --flake path names no configuration.
         body = ''
-          home-manager switch --flake ~/dotfiles
+          nix-manager rebuild $argv
         '';
       };
 

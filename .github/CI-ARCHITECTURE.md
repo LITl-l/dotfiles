@@ -62,6 +62,7 @@ evaluation happens in `flake-check` and the three `build-*` jobs, against a real
 | `user@linux` | Native Linux | ✅ Full build |
 | `user@wsl` | WSL2 | ✅ Full build |
 | `nixos@wsl` | NixOS on WSL2 | ✅ Full build |
+| `nixos@wsl-cpu` | NixOS on WSL2, no NVIDIA GPU | ⚠️ Evaluated only (`flake-check`): `nixos@wsl` without the CUDA llama.cpp, whose CPU build `user@linux` already covers |
 | `user@darwin` | macOS | ❌ Not tested (NixOS focus) |
 
 `nix flake check` reports the systems it skips (`aarch64-linux`, `x86_64-darwin`,

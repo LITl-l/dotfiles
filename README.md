@@ -179,7 +179,7 @@ The configuration automatically detects your platform and applies the correct se
 
 - **Linux (Generic)**: Full configuration with WezTerm - use `user@linux`
 - **WSL2**: Configuration without WezTerm (uses Windows WezTerm) - use `user@wsl`
-- **NixOS on WSL2**: Optimized for NixOS on WSL2 - use `nixos@wsl`
+- **NixOS on WSL2**: Optimized for NixOS on WSL2 - use `nixos@wsl` (CUDA llama.cpp build), or `nixos@wsl-cpu` on a machine without an NVIDIA GPU
 - **macOS (Apple Silicon)**: Full configuration with WezTerm - use `user@darwin`
 
 #### NixOS Configuration
@@ -197,6 +197,10 @@ nix build .#homeConfigurations."nixos@wsl".activationPackage
 
 # Or use home-manager directly
 home-manager switch --flake .#nixos@wsl
+
+# Or let nix-manager pick: it checks for an NVIDIA GPU first and uses
+# nixos@wsl-cpu when there is none, so no CUDA packages are fetched
+nix-manager update     # --cuda / --no-cuda override the detection
 ```
 
 This configuration:
