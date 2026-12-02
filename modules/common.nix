@@ -18,6 +18,8 @@
   programs.ssh = {
     enable = true;
     enableDefaultConfig = false;
+    # Hosts and IPs kept out of this public repo; absent file is ignored by ssh.
+    includes = [ "~/.ssh/config.local" ];
     extraConfig = ''
       AddKeysToAgent yes
     '';
