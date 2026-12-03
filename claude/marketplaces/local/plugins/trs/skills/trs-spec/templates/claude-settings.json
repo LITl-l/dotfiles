@@ -3,8 +3,8 @@
     "deny": [
       "Edit(specs/**)",
       "Write(specs/**)",
-      "Edit(tools/trs/**)",
-      "Write(tools/trs/**)"
+      "Edit(flake.lock)",
+      "Write(flake.lock)"
     ]
   }
 }

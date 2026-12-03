@@ -1,34 +1,20 @@
 {
-  description = "TRS toolchain (pinned by flake.lock)";
+  description = "trs, pinned by flake.lock";
 
-  # バージョンの固定は flake.lock が担う。更新は `nix flake update` を PR で人がレビューする。
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # 版の固定は flake.lock が担う。trs の更新は `nix flake update trs` を PR にして人がレビューする。
+  inputs.trs.url = "github:LITl-l/trs";
+  inputs.nixpkgs.follows = "trs/nixpkgs";
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, trs }:
     let
-      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
-      forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      forAll = f: nixpkgs.lib.genAttrs (builtins.attrNames trs.packages)
+        (system: f nixpkgs.legacyPackages.${system} system);
     in
     {
-      packages = forAll (pkgs: {
-        trs = pkgs.python3Packages.buildPythonApplication {
-          pname = "trs";
-          version = "2.0.0";
-          pyproject = true;
-          src = ./tools/trs;
-          build-system = [ pkgs.python3Packages.setuptools ];
-          dependencies = with pkgs.python3Packages; [ z3-solver pyyaml jsonschema ];
-          nativeCheckInputs = [ pkgs.python3Packages.pytestCheckHook pkgs.tlaplus ];
-          preCheck = "export TRS_TLC=tlc";
-        };
-        default = self.packages.${pkgs.system}.trs;
-      });
-
-      devShells = forAll (pkgs: {
-        default = pkgs.mkShell {
-          packages = [ self.packages.${pkgs.system}.trs pkgs.tlaplus pkgs.python3Packages.pytest ];
-          TRS_TLC = "tlc";
-        };
+      devShells = forAll (pkgs: system: {
+        default = pkgs.mkShell { packages = [ trs.packages.${system}.default ]; };
+        # trs と universalmutator (ミューテーションテストの job 用)
+        mutation = trs.devShells.${system}.mutation;
       });
     };
 }

@@ -1,145 +1,88 @@
 # 仕様を基に実装する
 
-前提: `specs/**` (trs.yaml・TLA+・generated/) は人が所有する読み取り専用の入力。Claude が書くのは実装と、テストのアダプタだけ。
+前提: `specs/**` は人が所有する読み取り専用の入力。AI が書くのは実装と、アダプタと、仕様の action の本体 (人に頼まれたときだけ) だけ。
 
 ## 着手前
 
 ```bash
-trs ci specs/<PBI>/trs.yaml --no-tla   # 仕様が健全で、生成物が最新か
+trs check specs/<PBI>/<Module>.qnt
 ```
 
-- 失敗したら実装しない。仕様側の問題として人に報告する。
-- `vectors.json` の `blocked` にある AC には着手しない。
+- 0 件でなければ実装しない。仕様側の問題として人に報告する。
+- `@issue … open` が `affects=` で指す AC には着手しない。
 
-## テストの構造: 共通ドライバ + 薄いアダプタ
+## アダプタ: 実装と trs の間の薄い層
 
-ベクタごとに個別のテストを手書きしない。全ベクタを1つのドライバで回し、実装との接点だけをアダプタに書く。
+期待値との比較は trs がする。テストコードに assert を書かない。アダプタは要求を受けて実装を動かし、観測を返すだけにする。プロトコル (`reset` / `step` / `case`、値の JSON 表現) は trs の README「アダプタのプロトコル」が正。
 
 ```
-for v in vectors.json:
-    observed = adapter.run(v.inputs)      # 入力状態を作り、操作し、結果を観測する
-    assert observed[k] == v.expect[k]  for k in v.expect
+trs ──{"type":"case","input":{...}}──▶ adapter ──▶ 実装
+    ◀─{"observation": ...}──────────── adapter ◀── 観測
 ```
-
-こうすると、比較 (assert) はドライバに1か所だけになり、「何も検証していないテスト」は構造的に作れない。検証の弱さが入り込む場所はアダプタの `run` (観測) に集中するので、レビューと「壊して落ちるか」をそこに集中させればよい。
 
 ### 守ること
 
 - **観測は実装の外から行う。** 画面・API レスポンス・DB の状態を読む。実装の内部関数の戻り値をそのまま観測値にしない。
-- **アダプタは `expect` を読まない。** 引数は `inputs` だけにする。期待値を見て観測値を作るのは、テストを恒真にする典型的な抜け道。
-- **ベクタ ID をテスト名に入れる。** JUnit XML のテストケース名にベクタ ID が出ることだけが、照合 (`trs trace`) との約束。
-- **期待値をテスト側で書き換えない。** 落ちたら実装を直すか、仕様の問題として人に報告する。
-
-### 例
-
-pytest:
-
-```python
-import json, pathlib, pytest
-VEC = json.loads(pathlib.Path("specs/PBI-123/generated/vectors.json").read_text())
-
-@pytest.mark.parametrize("v", VEC["vectors"], ids=lambda v: v["id"])
-def test_vector(v, adapter):
-    observed = adapter.run(v["ac"], v["inputs"])
-    for k, want in v["expect"].items():
-        assert observed[k] == want, (v["id"], k)
-# pytest --junitxml=reports/junit/pytest.xml
-```
-
-Vitest:
-
-```ts
-import vec from "../specs/PBI-123/generated/vectors.json";
-import { describe, it, expect } from "vitest";
-import { run } from "./adapter";
-
-describe("PBI-123", () => {
-  it.each(vec.vectors.map((v) => [v.id, v] as const))("%s", async (_id, v) => {
-    const observed = await run(v.ac, v.inputs);
-    for (const [k, want] of Object.entries(v.expect)) expect(observed[k]).toBe(want);
-  });
-});
-// vitest run --reporter=junit --outputFile=reports/junit/vitest.xml
-```
-
-Go:
-
-```go
-func TestVectors(t *testing.T) {
-    doc := loadVectors(t, "specs/PBI-123/generated/vectors.json")
-    for _, v := range doc.Vectors {
-        v := v
-        t.Run(v.ID, func(t *testing.T) {
-            got := adapter.Run(v.AC, v.Inputs)
-            for k, want := range v.Expect {
-                if got[k] != want { t.Fatalf("%s: %s = %q, want %q", v.ID, k, got[k], want) }
-            }
-        })
-    }
-}
-// gotestsum --junitfile reports/junit/go.xml
-```
-
-他の言語も同じ。テストケース名 (または JUnit の property の値) にベクタ ID が入ればよい。
-`classname` と `system-out` からは拾わない。前者はクラス内の全ケースで共通、後者はたまたま流れた
-標準出力なので、そこから拾うと vectors.json を print するだけの通過テスト1本で全ベクタが通過扱いになる。
+- **アダプタに判断を書かない。** アダプタの中で `decide` を再実装すると、照合は自分自身との比較になる。アダプタがするのは、入力を実装への呼び出しに変換することと、観測を JSON に変換することだけ。
+- **仕様を読まない。** trs はアダプタを bubblewrap の中で起動し、`*.qnt` と生成したトレースを空に見せる。それでも、仕様を見て値を埋め込むアダプタは防げない。それを見つけるのがミューテーションテスト (下)。
+- **`reset` で状態を全部戻す。** trs は同じトレースを `reset` を挟んで 2 回再生し、観測が違えば `nondeterministic` として報告する。キャッシュ・時刻・乱数・グローバル変数の持ち越しが典型的な原因。
+- **実装を直せないときは `{"error": "..."}` を返す。** 観測を作文しない。エラーは終了コード 2 になり、合格にはならない。
 
 ## 照合
 
 ```bash
-trs trace specs/<PBI>/trs.yaml --junit reports/junit/*.xml
+trs conform specs/<PBI>/<Module>.qnt --adapter "<アダプタを起動するコマンド>" --record out/
 ```
 
-全ベクタが実行され、通過していることを確かめる。未実行 (T001)・失敗 (T002)・skip (T003)・現在の仕様にない ID (T004)・古い仕様のベクタ (T011) はすべてエラー。テストが `trs.spec_sha256=<hash>` を property か標準出力に出すと、テストがどの版の仕様を読んだかも照合する (T010)。
+| 出力 | 意味と、すること |
+| --- | --- |
+| `seed: N` | 失敗を再現するときに `--seed N` で渡す |
+| `sandbox: bubblewrap` | アダプタは仕様が見えない状態で動いた。`off` なら理由が併記される。Linux で bwrap が使えないと終了コード 2 (`--no-sandbox` は人の了承を得てから) |
+| `mismatch` | 実装が仕様と違う。縮めた反例が `out/mismatch-N.itf.json` に保存される。**実装を直す。** 仕様が誤りだと思うなら、直さずに人に報告する |
+| `nondeterministic` | 同じ入力に違う観測を返した。実装かアダプタの状態の持ち越しを直す |
+| 終了コード 2 | アダプタが起動しない・`error` を返した・仕様が読めない。合格ではない |
 
-## 状態を持つ AC: トレースの再生
+反例を直したら、同じ反例で確かめる。
 
-`trs tla` は witness の反例を `generated/traces/<AC>.json` に保存する。これは「その AC の事後条件に到達する最短の実行」で、`counterexample.action` の各要素が `[前の状態, {name, location}, 次の状態]` の3要素配列になっている (状態は `[通し番号, 変数の辞書]`)。
-
+```bash
+trs replay specs/<PBI>/<Module>.qnt out/mismatch-1.itf.json --adapter "<コマンド>"
 ```
-for step in trace.counterexample.action:
-    adapter.do(step[1]["name"])                      # アクション名 (Edit, Save, Fail, Retry, Succeed …) で操作する
-    assert abstract(adapter.state()) == step[2][1]   # 抽象化した実装の状態とモデルの次状態を比較
-```
-
-`abstract` は実装の状態をモデルの変数 (トレースの `vars` にある `ui`, `draft`, `saved` …) に写す関数で、アダプタ側に書く。これで「モデルで到達できる」と「実装で同じ道筋をたどれる」を結べる。
 
 ## 実装中に仕様にない振る舞いが必要になったら
 
 例: エラー時の文言、境界値、空一覧の表示、仕様にない権限の組み合わせ。
 
 1. **自分で決めない。**「たぶんこうだろう」で実装しないこと。これが「いつの間にか認識とズレる」の発生源。
-2. 作業を止め、人に次を示す: 何が未定義か / なぜ必要になったか / 選択肢 / OI として追記する案 (`region` の式つき)。
-3. trs.yaml への反映は人が行う (または人の明示的な指示を受けてから行う)。
+2. 作業を止め、人に次を示す: 何が未定義か / なぜ必要になったか / 選択肢 / OI として追記する案。
+3. 仕様への反映は人が行う (または人の明示的な指示を受けてから行う)。
 4. 未定義の部分に依存しない作業は続けてよい。
 
-## 壊して落ちるか (witness の実装版)
+## 壊して落ちるか
 
-「テストが通った」より「実装を壊したらテストが落ちた」の方が強い証拠になる。主要な AC ごとに少なくとも1回:
+「照合が通った」より「実装を壊したら照合が落ちた」の方が強い証拠になる。主要な AC ごとに少なくとも 1 回:
 
 1. `jj new` で使い捨てのコミットを作る (壊す作業を本来の変更から切り離す)
 2. 実装の該当箇所を一時的に壊す (権限チェックを外す、保存を no-op にする、戻り値を固定する)
-3. その AC のベクタだけ実行する (`-k "AC-例外例外-001"` など)
-4. 落ちることを確認する。通ってしまったら、アダプタの観測が実装を見ていない
+3. `trs conform` を固定した `--seed` で回す
+4. 終了コード 1 になることを確かめる。0 なら、アダプタの観測が実装を見ていないか、仕様のトレースがその道筋を通っていない (`--traces` / `--max-steps` を上げる)
 5. `jj abandon` でそのコミットごと捨てる
 
-stash は使わない。リポジトリ全体で1つの共有スタックなので、並行して動いている別の作業の
-変更を巻き込み、「何を壊して何が落ちたか」の切り分けが成立しない。
+stash は使わない。リポジトリ全体で 1 つの共有スタックなので、並行して動いている別の作業の変更を巻き込み、「何を壊して何が落ちたか」の切り分けが成立しない。
 
-継続的に回すなら、ミューテーションテスト (Python: mutmut、JS/TS: Stryker、Rust: cargo-mutants、Go: go-mutesting、JVM: PIT) をベクタのテストに対して実行し、生き残ったミュータントを AC 別に集計する。
+継続的に回すなら、ミューテーションテストを `trs conform` に対して実行する (trs の CI 雛形にある universalmutator の job、または cargo-mutants、mutmut、Stryker、PIT)。生き残った変異体は照合の弱いところを示す。
 
 ## 完了報告に含めること
 
-- 実装した AC と `trs trace` の結果 (AC 別の通過ベクタ数)
-- ブロック中で着手しなかった AC と理由
-- 提案した OI (region の式つき)
-- 「壊して落ちるか」を確認した AC と結果
+- 実装した AC と `trs conform` の結果 (`seed:`、`sandbox:`、不一致と非決定性の件数)
+- 着手しなかった AC と理由 (open な OI)
+- 提案した OI
+- 「壊して落ちるか」を確かめた AC と結果
 
-「全テスト通過」だけを報告しない。
+「照合が通った」だけを報告しない。
 
 ## してはいけないこと
 
-- `specs/**` (trs.yaml、TLA+、generated/) と `tools/trs/**` を編集する
-- テストが落ちたときに期待値や仕様を実装に合わせる
-- アダプタで `expect` を参照する
-- 生成物を手で直す (直すのは trs.yaml。再生成は人のレビューを経る)
+- `specs/**` の型・`pre` / `post`・`@rule`・`Inv_*`・`Witness_*` を編集する
+- 照合が落ちたときに仕様を実装に合わせる
+- アダプタに判断を書く、仕様から値を埋め込む
+- 人の了承なしに `--no-sandbox` を付ける

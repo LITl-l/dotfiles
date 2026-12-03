@@ -5,74 +5,62 @@
 ```
 specs/
   PBI-123/
-    trs.yaml              人が所有する仕様 (唯一の情報源)
-    Settings.tla / .cfg   状態を持つ UC のモデル (必要なときだけ)
-    generated/            trs gen / trs tla の出力 (コミットする)
-      TRS.md
-      vectors.json
-      traces/*.json
-tools/trs/                このスキルの tool/ をコピー (ベンダリング)
-flake.nix / flake.lock    ツールチェーンの固定
+    Settings.qnt          人が所有する仕様 (唯一の情報源)
+adapter/                  実装と trs の間のアダプタ (AI が書いてよい)
+flake.nix / flake.lock    trs の固定
 .github/workflows/trs.yml
 .github/CODEOWNERS
 ```
 
-導入手順:
+trs が仕様のディレクトリに生成物を書くことはない。反例は `--record` で指定した場所 (CI では artifact) に出る。
 
-1. スキルの `tool/` を `tools/trs/` にコピーする
-2. `templates/flake.nix` をルートに置き、`nix flake lock` で固定する
-3. `templates/CODEOWNERS`、`templates/github-actions.yml` を配置し、ブランチ保護で Code Owners のレビューを必須にする
-4. エージェントのハーネス設定に `templates/claude-settings.json` 相当を入れる
-5. `tools/trs` の自己テストを通す: `nix develop --command pytest tools/trs/tests`
+## 導入手順
 
-ツールをスキルから参照せずリポジトリにコピーするのは、CI の検査器をエージェントが触れる場所から切り離し、検査器の変更自体を PR でレビューさせるため。
+1. `templates/flake.nix` をルートに置き、`nix flake lock` で trs を固定する。既存の flake があるなら、`inputs.trs` と devShell の中身だけを足す
+2. `templates/Spec.qnt` を `specs/<PBI>/<Module>.qnt` に複製し、ファイル名とモジュール名をそろえる
+3. trs の [`examples/ci/github-actions.yml`](https://github.com/LITl-l/trs/blob/main/examples/ci/github-actions.yml) を `.github/workflows/trs.yml` に置く。固定した版を使うように、`nix run github:LITl-l/trs --` を `nix develop -c trs` に、mutation job の `nix shell …` を `nix develop .#mutation -c …` に置き換える
+4. `templates/CODEOWNERS` を配置し、ブランチ保護で Code Owners のレビューを必須にする
+5. エージェントのハーネス設定に `templates/claude-settings.json` 相当を入れる
+6. `nix develop -c trs check specs/<PBI>/<Module>.qnt` が通ることを確かめる
+
+trs を flake input にするのは、検査器をエージェントの書ける作業ツリーの外に置き、検査器の変更を lock の更新という PR でしか入らないようにするため。
 
 ## 守りの構造 (強い順)
 
-1. **ブランチ保護 + CODEOWNERS**: `specs/`・`tools/trs/`・flake・workflow の変更に人の承認を必須にする。仕様をエージェントが書き換えても、人の承認なしにはマージされない
-2. **CI**: `trs ci --strict` と `trs trace`。生成物の乖離、未定義、矛盾、規則違反、未実行ベクタを機械的に止める
-3. **ハーネスの権限設定**: 編集ツールから `specs/` を外す。Bash 経由で迂回できる deny-list なので、境界ではなく「うっかり」を防ぐ摩擦。より強くするなら `specs/` を読み取り専用でマウントしたサンドボックスで動かす (書き込み capability を最初から渡さない)
+1. **ブランチ保護 + CODEOWNERS:** `specs/`・flake・workflow の変更に人の承認を必須にする。仕様をエージェントが書き換えても、人の承認なしにはマージされない
+2. **CI:** `trs check` と `trs conform`。未定義・重複・規則違反・不一致・非決定性を機械的に止める。conform はアダプタを bubblewrap の中で動かし、仕様と反例を見せない (GitHub の Ubuntu では sysctl の 1 行が要る。雛形に入っている)
+3. **ミューテーションテスト:** 仕様を見て値を埋め込んだアダプタや、観測の弱いアダプタを見つける。遅いので、手動実行か週 1 回にする
+4. **ハーネスの権限設定:** 編集ツールから `specs/` を外す。Bash 経由で迂回できるので、境界ではなく「うっかり」を防ぐ摩擦
 
-v1 にあった lock ファイルは廃止した。CODEOWNERS があれば lock は冗長で、lock 自体がエージェントに書き換えられる弱点を持つため。
+サンドボックスはセキュリティ境界ではない。`.git` や `.jj` の中のオブジェクト、Nix ストアにある複製は隠さない (trs の README「サンドボックス」)。
 
 ## 仕様変更の流れ
 
-1. 人が trs.yaml を編集する (元資料が更新されたら `sources[].rev` も更新する)
-2. `trs check` → 指摘を解消
-3. `trs gen` (+ 状態ありなら `trs tla`) → 生成物を同じ PR でコミット
-4. レビュー: `generated/TRS.md` の差分で振る舞いの変化を、`vectors.json` の差分で影響するテストを確認する
-5. マージ後、実装側のテストは新しいベクタで走り、`trs trace` で古い ID (T004) や未実行 (T001) が検出される
+1. 人が仕様を編集する (元資料が更新されたら `@source` の版も更新する)
+2. `trs check` と `trs matrix` → 指摘を解消
+3. レビュー: 仕様の差分と `trs matrix` の表の差分で、振る舞いの変化を確かめる
+4. 同じ PR で実装とアダプタを合わせ、`trs conform` を通す
 
-`sources[].rev` を更新したら、その SRC を根拠にしている AC・因子・規則を見直す (`grep 'SRC-1' specs/*/trs.yaml`)。
+`@source` の版を更新したら、その SRC を根拠にしている AC・因子・規則を見直す (`grep 'SRC-1' specs/*/*.qnt`)。
 
 ## ツールチェーンの固定
 
-- Nix: `flake.lock` で nixpkgs を固定し、z3・TLC (tlaplus)・Python を同じ版にそろえる。更新は `nix flake update` を PR で行い、CI (`trs` の自己テストを含む) が通ることを確認してからマージする
-- Nix を使わない場合: `pip install ./tools/trs` (依存は pyproject で上限つき固定) と、`tla2tools.jar` をリリース版で取得し sha256 を検証して `TRS_TLC="java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC"` を設定する
-- Z3 の版が変わると、未定義領域の表示 (どの cube に分かれるか) は変わりうるが、領域そのものと合否は変わらない。生成物 (`vectors.json`) は Z3 を使わず決定的に作るので、Z3 の版に依存しない
-
-## スキーマの版管理
-
-- `schema: trs/v2` を全ファイルに書く。互換性のない変更をするときは `trs/v3` を作り、移行スクリプトを `tools/trs` に同梱して全 spec を一括で移行する PR を出す
-- 列挙値 (kind、ears など) を足すのは後方互換。消す・意味を変えるのは非互換
-- ベクタの形式は `format: trs-vectors/v1`。テスト側のドライバは format を確認し、未知の版なら失敗させる
+- trs のパッケージは quint (nixpkgs の quint は Apalache を同梱し、実行時にダウンロードしない) と、Linux では bubblewrap を一緒に固定する。プロジェクトの flake.lock が trs を固定すれば、全部の版がそろう
+- trs の更新は `nix flake update trs` を PR で行い、CI が通ることを確かめてからマージする。trs の終了コードや規約が変わったら、trs の README と ADR (`docs/adr/`) を読む
 
 ## ID の運用
 
 - AC・因子・規則・OI の ID は付け直さない。廃止した番号は再利用しない
-- 因子 id の改名は、それを参照する全ベクタ ID が変わる (入力のキーが変わるため)。改名は仕様変更として扱う
-- 水準の並び順の変更や追加は、既存の同じ入力のベクタ ID を変えない
+- 記録した反例 (ITF) は action 名と `nondet` の名前で再生される。action や引数の名前を変えると、古い反例は再生できなくなる
 
 ## 規模が大きくなったら
 
-- 入力空間が 20 万を超える UC は分割する (G001)。分割の境界は振る舞いの境界 (権限ごと、画面ごと) にする
-- 因子を UC 間で共有するのはよいが、UC ごとに `inputs` を最小にする。使わない因子は入れない
-- spec は PBI 単位。同じ因子 (権限など) を多くの spec で定義するようになったら、共通定義の仕組み (include) を schema v3 で検討する。それまでは重複を許容し、`grep` で一貫性を見る
+- 全入力の数が膨らんだ UC は分割する。分割の境界は振る舞いの境界 (権限ごと、画面ごと) にする
+- spec は PBI 単位。同じ因子 (権限など) を多くの spec で定義するようになったら、trs に共有の仕組みを提案する。それまでは重複を許容し、`grep` で一貫性を見る
 
 ## 見ておく指標
 
 - open な OI の数と滞留期間 (未定義が放置されていないか)
-- ブロック中の AC の数
-- Z020 (未定義) が PR で何件見つかって、どう解消されたか (AC 追加 / 前提 / OI)。前提への逃がしが多い場合は注意
-- `trs trace` の T001 (未実行) の発生頻度
-- ミューテーションテストの生存率 (AC 別)
+- `gap` が PR で何件見つかって、どう解消されたか (AC 追加 / `ALL_INPUTS` から除外 / OI)。除外が多い場合は注意
+- `nondeterministic` の発生頻度
+- ミューテーションテストの生存率
