@@ -5,8 +5,10 @@
     enable = true;
 
     settings = {
-      # User identity: set via `jj config set --user user.name "Your Name"`
-      # or create ~/.jjconfig.toml manually
+      # User identity and other per-machine settings go in conf.d, which jj
+      # loads after this file. `--user` would target this read-only store
+      # symlink and fail:
+      #   jj config set --file ~/.config/jj/conf.d/local.toml user.name "Your Name"
 
       # UI preferences
       ui = {
