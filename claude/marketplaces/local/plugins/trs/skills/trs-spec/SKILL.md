@@ -44,6 +44,7 @@ description: >-
 ## 構成
 
 ```
+examples/PBI-123/       完成例: 仕様・実装・アダプタ。check が 0 件、conform が通り、実装を壊すと落ちることを確かめてある
 templates/
   Spec.qnt              仕様の雛形 (trs check が 0 件、conform が通ることを確かめてある)
   flake.nix             trs を flake input として固定する
@@ -59,8 +60,8 @@ references/
 
 | 依頼 | 読むもの |
 | --- | --- |
-| 仕様書・デザイン・PBI から仕様を作る / AC を整理する / 未定義を洗い出す | `authoring.md` |
-| 仕様を基に機能を作る / アダプタを書く / 照合が落ちた | `implementation.md` |
+| 仕様書・デザイン・PBI から仕様を作る / AC を整理する / 未定義を洗い出す | `authoring.md`、`examples/PBI-123/specs/` |
+| 仕様を基に機能を作る / アダプタを書く / 照合が落ちた | `implementation.md`、`examples/PBI-123/adapter.py` |
 | リポジトリに導入する / CI に組み込む / 運用設計 | `operations.md` |
 | 既存の仕様をレビューしてほしい | `trs check` と `trs matrix` を実行し、機械の指摘と「人が確認すべきこと」を分けて報告する (`authoring.md` の指摘の扱い)。trs は仕様のディレクトリに書き込まないので、他人の `specs/` に対して実行してよい |
 | 既存の Gherkin / 受け入れ基準を移行したい | `authoring.md` の移行の節 |

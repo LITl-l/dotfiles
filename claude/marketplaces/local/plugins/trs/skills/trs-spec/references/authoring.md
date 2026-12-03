@@ -2,7 +2,7 @@
 
 AI の役割は「人が振る舞いを決めるのを手伝う書記と、矛盾・抜けを指摘する検査役」。振る舞いを決める主体ではない。人が把握していない AC が仕様に入った時点で、それは人が所有する仕様ではなくなる。
 
-名前の規約 (`Input`、`ALL_INPUTS`、`ACS`、`pre`、`post`、`decide`、`@rule`、`Inv_*`、`Witness_*`、`@observe`、`@coverage all`) は trs の README「仕様の規約」が正。固定した版の README を読んでから書く。`templates/Spec.qnt` はそれを全部使った最小の例。
+名前の規約 (`Input`、`ALL_INPUTS`、`ACS`、`pre`、`post`、`decide`、`@rule`、`Inv_*`、`Witness_*`、`@observe`、`@coverage all`) は trs の README「仕様の規約」が正。固定した版の README を読んでから書く。`templates/Spec.qnt` はそれを全部使った最小の雛形、`examples/PBI-123/specs/PBI-123/Settings.qnt` は資料の根拠・OI・3 分類まで書いた完成例。
 
 ## ループ
 

@@ -13,7 +13,7 @@ trs check specs/<PBI>/<Module>.qnt
 
 ## アダプタ: 実装と trs の間の薄い層
 
-期待値との比較は trs がする。テストコードに assert を書かない。アダプタは要求を受けて実装を動かし、観測を返すだけにする。プロトコル (`reset` / `step` / `case`、値の JSON 表現) は trs の README「アダプタのプロトコル」が正。
+期待値との比較は trs がする。テストコードに assert を書かない。アダプタは要求を受けて実装を動かし、観測を返すだけにする。プロトコル (`reset` / `step` / `case`、値の JSON 表現) は trs の README「アダプタのプロトコル」が正。完成例は `examples/PBI-123/adapter.py` (実装は `src/settings.py`)。
 
 ```
 trs ──{"type":"case","input":{...}}──▶ adapter ──▶ 実装
