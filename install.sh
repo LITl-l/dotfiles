@@ -32,36 +32,6 @@ log_warning() {
     echo -e "${YELLOW}[WARNING]${NC} $1"
 }
 
-# Detect OS
-detect_os() {
-    if [ -f /proc/version ] && grep -qi microsoft /proc/version; then
-        echo "wsl"
-    elif [ "$(uname)" = "Darwin" ]; then
-        echo "darwin"
-    elif [ "$(uname)" = "Linux" ]; then
-        echo "linux"
-    else
-        echo "unknown"
-    fi
-}
-
-# Detect system architecture
-detect_arch() {
-    local arch
-    arch=$(uname -m)
-    case "$arch" in
-        x86_64)
-            echo "x86_64"
-            ;;
-        aarch64|arm64)
-            echo "aarch64"
-            ;;
-        *)
-            echo "unknown"
-            ;;
-    esac
-}
-
 # Check if Nix is installed
 check_nix() {
     if command -v nix >/dev/null 2>&1; then
@@ -137,104 +107,39 @@ install_home_manager() {
     log_success "Home Manager setup complete"
 }
 
+# Every build and switch goes through nix-manager (pkgs/nix-manager.nix): it
+# picks the configuration for this machine, checks for an NVIDIA GPU before
+# anything is fetched, and uses the "-cpu" variant without one. It runs from
+# this checkout's flake rather than from PATH, so it exists on a first install
+# and is never older than the checkout.
+NM_FLAGS=()
+nix_manager() {
+    local command=$1
+    cd "$SCRIPT_DIR"
+    # ${arr[@]+...}: an empty array under `set -u` is an error in macOS's bash 3.2.
+    nix run "$SCRIPT_DIR#nix-manager" -- "$command" -p "$SCRIPT_DIR" ${NM_FLAGS[@]+"${NM_FLAGS[@]}"}
+}
+
 # Build and activate Home Manager configuration
 activate_configuration() {
     local skip_activation="${1:-false}"
-    local os_type arch username
-    os_type=$(detect_os)
-    arch=$(detect_arch)
-    username=$(whoami)
-    local config=""
 
-    # Determine which configuration to use
-    case "$os_type" in
-        wsl)
-            # Use username-specific config if available (nixos@wsl or user@wsl)
-            if [ "$username" = "nixos" ]; then
-                config="nixos@wsl"
-                log_info "Detected WSL2 environment (NixOS user)"
-            else
-                config="user@wsl"
-                log_info "Detected WSL2 environment"
-            fi
-            ;;
-        darwin)
-            config="user@darwin"
-            log_info "Detected macOS environment"
-            ;;
-        linux)
-            config="user@linux"
-            log_info "Detected Linux environment"
-            ;;
-        *)
-            log_error "Unsupported operating system"
-            exit 1
-            ;;
-    esac
-
-    log_info "Building Home Manager configuration: $config"
     log_info "This may take a while on first run..."
-
-    cd "$SCRIPT_DIR"
-
-    # Build the configuration
-    log_info "Building configuration..."
-    if ! nix build ".#homeConfigurations.\"$config\".activationPackage" --print-build-logs; then
-        log_error "Failed to build Home Manager configuration"
-        log_info "You can try manually with: nix build \".#homeConfigurations.\\\"$config\\\".activationPackage\""
-        exit 1
-    fi
-
-    # Activate the configuration (skip if build-only mode)
     if [ "$skip_activation" = "true" ]; then
+        if ! nix_manager build; then
+            log_error "Failed to build Home Manager configuration"
+            exit 1
+        fi
         log_success "Configuration built successfully (activation skipped)"
         log_info "Build result: $(readlink -f result)"
         return 0
     fi
 
-    log_info "Activating configuration..."
-    if ! ./result/activate; then
+    if ! nix_manager switch; then
         log_error "Failed to activate Home Manager configuration"
         exit 1
     fi
-
     log_success "Configuration activated successfully!"
-}
-
-# Update flake inputs
-update_flake() {
-    log_info "Updating flake inputs..."
-    cd "$SCRIPT_DIR"
-    nix flake update
-    log_success "Flake inputs updated"
-}
-
-# Switch to updated configuration
-rebuild_configuration() {
-    local os_type username
-    os_type=$(detect_os)
-    username=$(whoami)
-    local config=""
-
-    case "$os_type" in
-        wsl)
-            if [ "$username" = "nixos" ]; then
-                config="nixos@wsl"
-            else
-                config="user@wsl"
-            fi
-            ;;
-        darwin) config="user@darwin" ;;
-        linux) config="user@linux" ;;
-    esac
-
-    log_info "Rebuilding configuration: $config"
-    cd "$SCRIPT_DIR"
-
-    nix build ".#homeConfigurations.\"$config\".activationPackage" --print-build-logs
-    ./result/activate
-
-    log_success "Configuration rebuilt and activated!"
 }
 
 # Setup Fish as default shell
@@ -295,7 +200,7 @@ show_post_install() {
     echo "   ${BLUE}    email = your.email@example.com${NC}"
     echo ""
     echo "3. Update your configuration anytime with:"
-    echo "   ${GREEN}cd ~/dotfiles && nix flake update && rebuild${NC}"
+    echo "   ${GREEN}./install.sh --update${NC}  (checks for an NVIDIA GPU first; none -> no CUDA)"
     echo ""
     echo "4. Or use the convenience alias:"
     echo "   ${GREEN}nix-rebuild${NC}"
@@ -327,6 +232,12 @@ Options:
     -r, --rebuild       Rebuild configuration without updating
     --no-shell-change   Skip changing default shell to Fish
     --build-only        Build configuration without activating (for CI/testing)
+    --cuda              Keep the CUDA build even if no NVIDIA GPU is detected
+    --no-cuda           Skip the CUDA build even if an NVIDIA GPU is detected
+
+Updating, rebuilding and installing all run nix-manager from this checkout.
+It checks for an NVIDIA GPU first, before the flake update; without one,
+nixos@wsl is replaced by nixos@wsl-cpu, so no CUDA packages are fetched.
 
 Examples:
     $0                  # Full installation
@@ -371,6 +282,10 @@ main() {
                 build_only=true
                 shift
                 ;;
+            --cuda|--no-cuda)
+                NM_FLAGS+=("$1")
+                shift
+                ;;
             *)
                 log_error "Unknown option: $1"
                 show_usage
@@ -381,14 +296,13 @@ main() {
 
     # Handle update/rebuild modes
     if [ "$update_only" = true ]; then
-        update_flake
-        rebuild_configuration
+        nix_manager update
         log_success "Update complete!"
         exit 0
     fi
 
     if [ "$rebuild_only" = true ]; then
-        rebuild_configuration
+        nix_manager rebuild
         log_success "Rebuild complete!"
         exit 0
     fi

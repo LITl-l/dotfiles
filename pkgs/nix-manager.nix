@@ -14,6 +14,8 @@ writeShellScriptBin "nix-manager" ''
   DOTFILES_PATH="''${HOME}/.config/dotfiles"
   ACTION=""
   FLAKE_UPDATE=false
+  # auto: decide from GPU detection; on/off: --cuda / --no-cuda
+  CUDA_MODE="auto"
 
   # Function to print colored messages
   print_info() {
@@ -32,24 +34,94 @@ writeShellScriptBin "nix-manager" ''
       echo -e "''${YELLOW}⚠''${NC} $1"
   }
 
-  # Function to detect the current user and system
+  # Function to detect the current user and system. The flake has only
+  # user@linux, user@wsl, nixos@wsl and user@darwin, so the login name matters
+  # only to tell the NixOS-WSL user apart.
   detect_configuration() {
-      local username=$(whoami)
-      local system=$(uname -s)
+      local username system
+      username=$(whoami)
+      system=$(uname -s)
 
-      # Determine configuration name based on user and system
       if [[ "$system" == "Linux" ]]; then
-          # Check if running in WSL
           if grep -qi microsoft /proc/version 2>/dev/null; then
-              echo "''${username}@wsl"
+              if [[ "$username" == "nixos" ]]; then
+                  echo "nixos@wsl"
+              else
+                  echo "user@wsl"
+              fi
           else
-              echo "''${username}@linux"
+              echo "user@linux"
           fi
       elif [[ "$system" == "Darwin" ]]; then
-          echo "''${username}@darwin"
+          echo "user@darwin"
       else
-          print_error "Unsupported system: $system"
+          print_error "Unsupported system: $system" >&2
           exit 1
+      fi
+  }
+
+  # Whether this machine has an NVIDIA GPU that the CUDA llama.cpp build can use.
+  # nvidia-smi is authoritative when present; on WSL2 it is not on PATH but in
+  # /usr/lib/wsl/lib next to libcuda, which the Windows driver puts there.
+  detect_nvidia_gpu() {
+      local smi out
+      for smi in nvidia-smi /usr/lib/wsl/lib/nvidia-smi; do
+          if command -v "$smi" >/dev/null 2>&1; then
+              # Captured, not piped into grep -q: under pipefail an early grep
+              # exit can SIGPIPE nvidia-smi and read as "no GPU".
+              out=$("$smi" -L 2>/dev/null) || return 1
+              grep -q '^GPU ' <<<"$out"
+              return
+          fi
+      done
+      # No nvidia-smi: fall back to the driver's own traces.
+      if [[ -e /dev/dxg && -e /usr/lib/wsl/lib/libcuda.so.1 ]]; then
+          return 0
+      fi
+      # A glob, not compgen: the non-interactive bash this script runs under
+      # has no compgen builtin.
+      local gpu
+      for gpu in /proc/driver/nvidia/gpus/*; do
+          [[ -e "$gpu" ]] && return 0
+      done
+      return 1
+  }
+
+  # Run before anything that fetches: decide whether CUDA builds are wanted.
+  # Sets HAS_GPU to true or false.
+  resolve_gpu() {
+      case "$CUDA_MODE" in
+          on)  HAS_GPU=true;  print_info "CUDA forced on (--cuda)" ;;
+          off) HAS_GPU=false; print_info "CUDA forced off (--no-cuda)" ;;
+          *)
+              if detect_nvidia_gpu; then
+                  HAS_GPU=true
+                  print_info "NVIDIA GPU detected"
+              else
+                  HAS_GPU=false
+                  print_info "No NVIDIA GPU detected"
+              fi
+              ;;
+      esac
+  }
+
+  # Whether the flake defines this home configuration.
+  config_exists() {
+      local name=$1
+      [[ "$(${nix}/bin/nix eval "''${DOTFILES_PATH}#homeConfigurations" \
+          --apply "c: builtins.hasAttr \"''${name}\" c" 2>/dev/null)" == "true" ]]
+  }
+
+  # A configuration that enables the CUDA build has a "<name>-cpu" sibling
+  # without it (flake.nix). On a machine with no GPU, switch to the sibling so
+  # the CUDA toolkit and cache.nixos-cuda.org are never fetched.
+  select_gpu_configuration() {
+      local name=$1
+      if [[ "$HAS_GPU" == "false" && "$name" != *-cpu ]] && config_exists "''${name}-cpu"; then
+          print_warning "Using ''${name}-cpu to skip the CUDA build" >&2
+          echo "''${name}-cpu"
+      else
+          echo "$name"
       fi
   }
 
@@ -62,6 +134,7 @@ writeShellScriptBin "nix-manager" ''
 
   COMMANDS:
       rebuild, switch     Rebuild and switch to the new configuration
+      build               Build the activation package into ./result, no switch
       update              Update flake inputs and rebuild
       clean               Run garbage collection
       list                List available configurations
@@ -70,6 +143,8 @@ writeShellScriptBin "nix-manager" ''
   OPTIONS:
       -p, --path PATH     Path to dotfiles (default: ~/.config/dotfiles)
       -c, --config NAME   Specify configuration name (auto-detected if not provided)
+      --cuda              Keep the CUDA build even if no GPU is detected
+      --no-cuda           Skip the CUDA build even if a GPU is detected
       -h, --help          Show this help message
 
   EXAMPLES:
@@ -82,8 +157,15 @@ writeShellScriptBin "nix-manager" ''
       The script auto-detects your configuration based on username and system:
       - user@linux   : Generic Linux
       - user@wsl     : WSL2 (non-NixOS)
-      - nixos@wsl    : NixOS on WSL2
+      - nixos@wsl    : NixOS on WSL2 (CUDA llama.cpp)
+      - nixos@wsl-cpu: NixOS on WSL2 without an NVIDIA GPU
       - user@darwin  : macOS
+
+  GPU:
+      Before updating or rebuilding, the script checks for an NVIDIA GPU
+      (nvidia-smi, including /usr/lib/wsl/lib on WSL2). Without one, a
+      configuration that has a "<name>-cpu" variant (nixos@wsl) is switched
+      to that variant, so no CUDA packages are fetched.
 
   EOF
   }
@@ -109,12 +191,26 @@ writeShellScriptBin "nix-manager" ''
   update_flake() {
       print_info "Updating flake inputs..."
 
-      if ! ${nix}/bin/nix flake update "''${DOTFILES_PATH}"; then
+      if ! ${nix}/bin/nix flake update --flake "''${DOTFILES_PATH}"; then
           print_error "Failed to update flake"
           exit 1
       fi
 
       print_success "Flake updated successfully"
+  }
+
+  # Build the activation package only (./result), for CI and dry runs
+  build_config() {
+      local config_name=$1
+
+      print_info "Building home-manager configuration: ''${config_name}"
+      if ! config_exists "$config_name"; then
+          print_error "Configuration ''${config_name} not found in flake"
+          exit 1
+      fi
+      ${nix}/bin/nix build "''${DOTFILES_PATH}#homeConfigurations.\"''${config_name}\".activationPackage" \
+          --print-build-logs
+      print_success "Built: $(readlink -f result)"
   }
 
   # Function to rebuild home-manager configuration
@@ -131,7 +227,7 @@ writeShellScriptBin "nix-manager" ''
       fi
 
       # Check if configuration exists in flake
-      if ! ${nix}/bin/nix eval "''${DOTFILES_PATH}#homeConfigurations.\"''${config_name}\"" --raw 2>/dev/null >/dev/null; then
+      if ! config_exists "$config_name"; then
           print_error "Configuration ''${config_name} not found in flake"
           print_warning "Run 'nix-manager list' to see available configurations"
           exit 1
@@ -173,6 +269,10 @@ writeShellScriptBin "nix-manager" ''
           ACTION="rebuild"
           shift
           ;;
+      build)
+          ACTION="build"
+          shift
+          ;;
       update)
           ACTION="update"
           FLAKE_UPDATE=true
@@ -209,6 +309,14 @@ writeShellScriptBin "nix-manager" ''
               CONFIG_NAME="$2"
               shift 2
               ;;
+          --cuda)
+              CUDA_MODE="on"
+              shift
+              ;;
+          --no-cuda)
+              CUDA_MODE="off"
+              shift
+              ;;
           -h|--help)
               usage
               exit 0
@@ -230,7 +338,10 @@ writeShellScriptBin "nix-manager" ''
       clean)
           clean_system
           ;;
-      rebuild|update)
+      rebuild|update|build)
+          # GPU first: it decides which configuration gets fetched and built.
+          resolve_gpu
+
           # Auto-detect configuration if not specified
           if [[ -z "$CONFIG_NAME" ]]; then
               CONFIG_NAME=$(detect_configuration)
@@ -242,8 +353,13 @@ writeShellScriptBin "nix-manager" ''
               update_flake
           fi
 
-          # Rebuild configuration
-          rebuild_config "$CONFIG_NAME"
+          CONFIG_NAME=$(select_gpu_configuration "$CONFIG_NAME")
+
+          if [[ "$ACTION" == "build" ]]; then
+              build_config "$CONFIG_NAME"
+          else
+              rebuild_config "$CONFIG_NAME"
+          fi
           ;;
   esac
 ''

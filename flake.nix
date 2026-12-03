@@ -53,6 +53,30 @@
           (final: _prev: { crumb = final.callPackage ./pkgs/crumb { }; })
         ];
       });
+
+      # NixOS on WSL2. nixos@wsl is the RTX 5070 Ti host and takes the CUDA
+      # llama.cpp build; nixos@wsl-cpu is the same config for a WSL2 machine
+      # with no NVIDIA GPU, where the CUDA toolkit would only be fetched to sit
+      # unused. nix-manager detects the GPU before update/rebuild and picks the
+      # -cpu variant when there is none.
+      mkNixosWsl = cuda: home-manager.lib.homeManagerConfiguration {
+        pkgs = nixpkgsFor.x86_64-linux;
+        modules = [
+          ./home.nix
+          {
+            home = {
+              username = "nixos";
+              homeDirectory = "/home/nixos";
+              stateVersion = "24.05";
+            };
+            targets.genericLinux.enable = true;
+            # WSL-specific settings
+            dotfiles.hyprland.enable = true;
+            dotfiles.llamaCpp.cuda.enable = cuda;
+          }
+        ];
+        extraSpecialArgs = { inherit inputs; };
+      };
     in
     {
       # Home Manager configurations
@@ -93,26 +117,9 @@
           extraSpecialArgs = { inherit inputs; };
         };
 
-        # NixOS on WSL2 configuration
-        "nixos@wsl" = home-manager.lib.homeManagerConfiguration {
-          pkgs = nixpkgsFor.x86_64-linux;
-          modules = [
-            ./home.nix
-            {
-              home = {
-                username = "nixos";
-                homeDirectory = "/home/nixos";
-                stateVersion = "24.05";
-              };
-              targets.genericLinux.enable = true;
-              # WSL-specific settings
-              dotfiles.hyprland.enable = true;
-              # RTX 5070 Ti; the other configs keep the CPU build.
-              dotfiles.llamaCpp.cuda.enable = true;
-            }
-          ];
-          extraSpecialArgs = { inherit inputs; };
-        };
+        # NixOS on WSL2 configuration (see mkNixosWsl)
+        "nixos@wsl" = mkNixosWsl true;
+        "nixos@wsl-cpu" = mkNixosWsl false;
 
         # macOS configuration
         "user@darwin" = home-manager.lib.homeManagerConfiguration {
@@ -131,19 +138,26 @@
         };
       };
 
-      # Expose activation packages for nix build
-      packages = {
-        x86_64-linux = {
-          "homeConfigurations/user@linux" = self.homeConfigurations."user@linux".activationPackage;
-          "homeConfigurations/user@wsl" = self.homeConfigurations."user@wsl".activationPackage;
-          "homeConfigurations/nixos@wsl" = self.homeConfigurations."nixos@wsl".activationPackage;
+      # Expose activation packages for nix build. nix-manager is here too so
+      # install.sh can `nix run .#nix-manager` before Home Manager has
+      # installed it, and always at the checkout's version.
+      packages = nixpkgs.lib.recursiveUpdate
+        (forAllSystems (system: {
+          nix-manager = nixpkgsFor.${system}.callPackage ./pkgs/nix-manager.nix { };
+        }))
+        {
+          x86_64-linux = {
+            "homeConfigurations/user@linux" = self.homeConfigurations."user@linux".activationPackage;
+            "homeConfigurations/user@wsl" = self.homeConfigurations."user@wsl".activationPackage;
+            "homeConfigurations/nixos@wsl" = self.homeConfigurations."nixos@wsl".activationPackage;
+            "homeConfigurations/nixos@wsl-cpu" = self.homeConfigurations."nixos@wsl-cpu".activationPackage;
+          };
+          aarch64-linux = { };
+          x86_64-darwin = { };
+          aarch64-darwin = {
+            "homeConfigurations/user@darwin" = self.homeConfigurations."user@darwin".activationPackage;
+          };
         };
-        aarch64-linux = { };
-        x86_64-darwin = { };
-        aarch64-darwin = {
-          "homeConfigurations/user@darwin" = self.homeConfigurations."user@darwin".activationPackage;
-        };
-      };
 
       # Test checks
       checks = forAllSystems (system:
