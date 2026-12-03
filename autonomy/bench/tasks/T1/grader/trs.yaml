@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../../../../../claude/marketplaces/local/plugins/trs/skills/trs-spec/tool/src/trs/schema/trs.schema.json
+# yaml-language-server: $schema=../../../trs-v2/src/trs/schema/trs.schema.json
 # T1 hidden decision table. The agent never sees this file; it reads skeleton/SPEC.md.
 # Outcomes are the decisions only (which error, which discount %, BOGO, flat 500); the
 # integer arithmetic that turns them into a price lives in build-vectors.

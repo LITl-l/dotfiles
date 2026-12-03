@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../../../../../claude/marketplaces/local/plugins/trs/skills/trs-spec/tool/src/trs/schema/trs.schema.json
+# yaml-language-server: $schema=../../../trs-v2/src/trs/schema/trs.schema.json
 # T4 hidden decision table: which error one transaction reports. The agent never sees
 # this file; it reads skeleton/SPEC.md. Account state is two factors, because SPEC
 # defines it by two independent directives (open, close) and not as one state.

@@ -1,7 +1,7 @@
 {
   "name": "trs",
-  "version": "0.1.0",
-  "description": "Spec-driven development with TRS test requirement specifications — humans own the spec, Z3/TLA+ check it, tests verify conformance",
+  "version": "0.2.0",
+  "description": "Spec-driven development with TRS — humans own the behaviour spec (Quint); the trs CLI checks the design and checks the implementation against it through an adapter",
   "author": {
     "name": "dotfiles"
   }

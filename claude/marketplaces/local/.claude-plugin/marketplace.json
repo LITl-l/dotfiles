@@ -17,7 +17,7 @@
     },
     {
       "name": "trs",
-      "description": "Spec-driven development with TRS test requirement specifications — humans own the spec, Z3/TLA+ check it, tests verify conformance",
+      "description": "Spec-driven development with TRS — humans own the behaviour spec (Quint); the trs CLI checks the design and checks the implementation against it through an adapter",
       "source": "./plugins/trs"
     },
     {

@@ -9,8 +9,9 @@ shopt -s nullglob
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 task="$(dirname "$here")"
 bench="$(cd "$task/../.." && pwd)"
-repo="$(cd "$bench/../.." && pwd)"
-TRS_SRC="${TRS_SRC:-$repo/claude/marketplaces/local/plugins/trs/skills/trs-spec/tool/src}"
+# Frozen copy of trs v2: the graders' trs.yaml and generated/ are in its YAML format.
+# The maintained trs (Quint) is github:LITl-l/trs and does not read them.
+TRS_SRC="${TRS_SRC:-$bench/trs-v2/src}"
 
 passes=0 fails=0
 tmp="$(mktemp -d)"
