@@ -38,6 +38,6 @@ Desktop.ini
 docs/superpowers/
 
 # Python bytecode (the vendored trs tool writes these into the tree when run)
-claude/marketplaces/local/plugins/trs/**/__pycache__/
-claude/marketplaces/local/plugins/trs/**/*.py[cod]
-claude/marketplaces/local/plugins/trs/**/.pytest_cache/
+autonomy/bench/trs-v2/**/__pycache__/
+autonomy/bench/trs-v2/**/*.py[cod]
+autonomy/bench/trs-v2/**/.pytest_cache/
