@@ -73,6 +73,11 @@
             # WSL-specific settings
             dotfiles.hyprland.enable = true;
             dotfiles.llamaCpp.cuda.enable = cuda;
+            # nvidia-smi ships with the Windows driver, not nixpkgs, so it runs through
+            # nix-ld and finds libnvidia-ml.so.1 only via NIX_LD_LIBRARY_PATH, whose
+            # system value covers programs.nix-ld.libraries alone. Prepended rather than
+            # LD_LIBRARY_PATH so Nix-built binaries keep their own closures.
+            home.sessionVariables.NIX_LD_LIBRARY_PATH = "/usr/lib/wsl/lib:$NIX_LD_LIBRARY_PATH";
           }
         ];
         extraSpecialArgs = { inherit inputs; };
