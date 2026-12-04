@@ -177,7 +177,9 @@ Run the setup script from a **separate terminal** (not inside Claude Code):
 # Install marketplace and plugins
 ./claude/setup-marketplace.sh
 
-# Refresh the marketplace sources, then install anything missing
+# Refresh the marketplace sources, install anything missing, then update the
+# installed plugins to the versions their marketplaces declare (./install.sh --update
+# runs this too)
 ./claude/setup-marketplace.sh --update
 
 # Remove everything

@@ -142,6 +142,17 @@ activate_configuration() {
     log_success "Configuration activated successfully!"
 }
 
+# The activation that rebuild_configuration runs only installs missing Claude Code
+# plugins, so a plugin whose version was bumped needs this explicit update.
+update_claude_plugins() {
+    log_info "Updating Claude Code plugins..."
+    if "$SCRIPT_DIR/claude/setup-marketplace.sh" --update; then
+        log_success "Claude Code plugins updated (restart Claude Code to apply)"
+    else
+        log_warning "Claude Code plugin update failed; rerun ./claude/setup-marketplace.sh --update"
+    fi
+}
+
 # Setup Fish as default shell
 setup_fish_shell() {
     log_info "Setting up Fish shell..."
@@ -228,7 +239,7 @@ NixOS-based dotfiles installer
 
 Options:
     -h, --help          Show this help message
-    -u, --update        Update flake inputs and rebuild
+    -u, --update        Update flake inputs, rebuild, then update Claude Code plugins
     -r, --rebuild       Rebuild configuration without updating
     --no-shell-change   Skip changing default shell to Fish
     --build-only        Build configuration without activating (for CI/testing)
@@ -297,6 +308,7 @@ main() {
     # Handle update/rebuild modes
     if [ "$update_only" = true ]; then
         nix_manager update
+        update_claude_plugins
         log_success "Update complete!"
         exit 0
     fi

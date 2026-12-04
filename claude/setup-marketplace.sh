@@ -20,7 +20,7 @@
 #
 # Usage:
 #   ./setup-marketplace.sh              # add marketplaces, install what is missing
-#   ./setup-marketplace.sh --update     # refresh marketplace sources first, then the above
+#   ./setup-marketplace.sh --update     # refresh marketplace sources, the above, then update installed plugins
 #   ./setup-marketplace.sh --uninstall  # remove the plugins, marketplaces and MCP servers
 
 set -euo pipefail
@@ -279,9 +279,14 @@ install() {
   setup_mcp
 }
 
-# Refresh the marketplace sources, then install whatever is still missing. This
-# deliberately does NOT uninstall and reinstall: that tore down working plugins
-# and the context7 MCP server on every single home-manager switch.
+# Refresh the marketplace sources, install whatever is still missing, then bring
+# every installed plugin up to the version its marketplace now declares. Without
+# the last step a plugin whose version was bumped stays on the old cached copy
+# forever, since install() skips anything already installed. `claude plugin
+# update` swaps the cached version; it deliberately does NOT uninstall and
+# reinstall: that tore down working plugins and the context7 MCP server on every
+# single home-manager switch. The plain run that activation makes stays
+# install-only, so a switch never pulls plugin versions nobody asked for.
 update() {
   check_prereqs
 
@@ -293,6 +298,27 @@ update() {
   done
 
   install
+  update_installed
+}
+
+# No -y: a plugin whose marketplace-declared install command changed must be
+# confirmed by a person, so its update fails here (and warns) unless run from a
+# terminal where the CLI can ask.
+update_installed() {
+  local installed
+  if ! installed="$(installed_plugins)"; then
+    warn "could not list installed plugins; skipping plugin updates this run"
+    return 0
+  fi
+
+  local id
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    printf '%s\n' "$installed" | grep -qxF "$id" || continue
+    if timed_out; then break; fi
+    info "Updating plugin: $id"
+    try plugin update "$id" --scope user
+  done < <(declared_plugins enabled)
 }
 
 uninstall() {
@@ -331,7 +357,7 @@ case "${1:-}" in
     echo "Usage: $(basename "$0") [--update|--uninstall|--help]"
     echo ""
     echo "  (no args)     Add marketplaces and install the plugins enabledPlugins turns on"
-    echo "  --update      Refresh marketplace sources first, then install what is missing"
+    echo "  --update      Refresh marketplace sources, install what is missing, update installed plugins"
     echo "  --uninstall   Remove those plugins, the marketplaces and the MCP servers"
     ;;
   *)
