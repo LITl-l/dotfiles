@@ -5,6 +5,8 @@
 /// @story US-01 プロジェクトメンバーとして、設定項目を追加・変更・削除したい。チームの運用ルールを画面上で揃えられるように。
 /// @issue OI-01 open 並び順に「作成日順」を含めるかデザインと仕様書で食い違う https://tracker.example.com/123 affects=SortOrder
 /// @issue OI-02 resolved 削除に確認ダイアログを出すか → 出さない (SRC-1 rev 14 に反映済み) https://tracker.example.com/120 affects=BasicSaved
+/// @limit 保存完了のトーストとエラーの文言は検査しない (観測は ui / draft / saved だけ。デザインレビューで確かめる)
+/// @limit 2 人が同時に保存する場合は検査しない (並行性は trs の範囲外)
 ///
 /// 人が所有する: 型 / AC の pre・post / Inv_* / Witness_*。AI が書いてよいのは action 本体のみ。
 module Settings {

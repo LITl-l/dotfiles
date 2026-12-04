@@ -15,7 +15,7 @@
 ```bash
 trs check   specs/PBI-123/Settings.qnt        # 0 finding(s)
 trs matrix  specs/PBI-123/Settings.qnt
-trs conform specs/PBI-123/Settings.qnt --adapter "python3 adapter.py" --record out/   # 0 mismatch(es)
+trs conform specs/PBI-123/Settings.qnt --adapter "python3 adapter.py" --record out/   # coverage: Witness_RetrySaved n/20 traces, 0 finding(s)
 ```
 
 `trs matrix` の警告 `state variable op is referenced by no AC, rule, invariant or witness` は、`op` が `decide` の入力を作るためだけの状態変数だから出る。因子 `Op` には `@coverage all` が付いているので、因子の側の警告は出ない。

@@ -40,6 +40,8 @@ trs conform specs/<PBI>/<Module>.qnt --adapter "<アダプタを起動するコ�
 | `sandbox: bubblewrap` | アダプタは仕様が見えない状態で動いた。`off` なら理由が併記される。Linux で bwrap が使えないと終了コード 2 (`--no-sandbox` は人の了承を得てから) |
 | `mismatch` | 実装が仕様と違う。縮めた反例が `out/mismatch-N.itf.json` に保存される。**実装を直す。** 仕様が誤りだと思うなら、直さずに人に報告する |
 | `nondeterministic` | 同じ入力に違う観測を返した。実装かアダプタの状態の持ち越しを直す |
+| `coverage: Witness_X n/N traces` | 生成したトレースのうち、その witness の状態を通った本数 |
+| `unexercised` | 生成したトレースが、その witness の経路を一度も通らなかった。その経路は照合されていない。`--traces` か `--max-steps` を上げるか、`--seed` を変える。仕様は変えない |
 | 終了コード 2 | アダプタが起動しない・`error` を返した・仕様が読めない。合格ではない |
 
 反例を直したら、同じ反例で確かめる。
@@ -69,11 +71,15 @@ trs replay specs/<PBI>/<Module>.qnt out/mismatch-1.itf.json --adapter "<コマ�
 
 stash は使わない。リポジトリ全体で 1 つの共有スタックなので、並行して動いている別の作業の変更を巻き込み、「何を壊して何が落ちたか」の切り分けが成立しない。
 
-継続的に回すなら、ミューテーションテストを `trs conform` に対して実行する (trs の CI 雛形にある universalmutator の job、または cargo-mutants、mutmut、Stryker、PIT)。生き残った変異体は照合の弱いところを示す。
+継続的に回すなら、ミューテーションテストを `trs conform` に対して実行する (trs の CI 雛形にある universalmutator の job、または cargo-mutants、mutmut、Stryker、PIT)。生き残った変異体は照合の弱いところを示す。生き残りは次のように扱う。
+
+1. アダプタが実装の状態を読まずに観測を作っていたなら、アダプタを直す。
+2. それ以外は、変異の差分と、それを殺せる AC・観測・不変条件の案を、`@issue OI-n open` の案として人に示す。
+3. 仕様に足すか、振る舞いの変わらない等価な変異とみなすかは、人が決める。AI が等価と判定して片付けない。照合の弱さを、照合される側が免除することになるからである。
 
 ## 完了報告に含めること
 
-- 実装した AC と `trs conform` の結果 (`seed:`、`sandbox:`、不一致と非決定性の件数)
+- 実装した AC と `trs conform` の結果 (`seed:`、`sandbox:`、`coverage:` の行、指摘の件数)
 - 着手しなかった AC と理由 (open な OI)
 - 提案した OI
 - 「壊して落ちるか」を確かめた AC と結果
@@ -86,3 +92,4 @@ stash は使わない。リポジトリ全体で 1 つの共有スタックな�
 - 照合が落ちたときに仕様を実装に合わせる
 - アダプタに判断を書く、仕様から値を埋め込む
 - 人の了承なしに `--no-sandbox` を付ける
+- 生き残った変異体を、人の判断なしに等価とみなす
