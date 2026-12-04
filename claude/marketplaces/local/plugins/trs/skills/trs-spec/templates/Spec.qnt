@@ -3,6 +3,7 @@
 /// @source SRC-1 仕様書 <URL> rev <版> (<日付>)
 /// @story US-01 <誰>として、<何>をしたい。<なぜ>。
 /// @issue OI-01 open <未決事項> <チケット URL> affects=<AC>
+/// @limit <検査しないこと> (<代わりにどう確かめるか>)
 ///
 /// 人が所有する: 型 / AC の pre・post / @rule / Inv_* / Witness_*。AI が書いてよいのは action 本体のみ。
 /// ファイル名の stem をモジュール名と同じにする (trs の既定の --main)。
