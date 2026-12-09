@@ -32,6 +32,14 @@
     pi = {
       url = "github:lukasl-dev/pi.nix";
     };
+
+    # Pinned to the commit the Windows WezTerm nightly was built from: the WSL
+    # mux server and the Windows GUI refuse each other unless their codec
+    # versions agree, and nixpkgs' 0-unstable build is not that commit.
+    wezterm = {
+      url = "github:wezterm/wezterm/661fc4d7ae80f59ee353d335d923f8f04d4d4fa7?dir=nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs = { self, nixpkgs, home-manager, ... }@inputs:
