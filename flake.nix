@@ -471,6 +471,109 @@
             touch "$out"
           '';
 
+          # The fixture is shared with wezterm-mux-version-lua: the GUI's toast and
+          # this CLI must reach the same verdict on the same strings, and two
+          # hand-kept copies of the cases would drift apart silently. The server
+          # cases use a fake /proc because the property worth testing -- a server
+          # whose store path was garbage-collected -- cannot be staged on a live box.
+          wezterm-mux-version-selftest = pkgs.runCommand "wezterm-mux-version-selftest"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.bash pkgs.jq pkgs.coreutils ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+
+            set -o errexit
+            set -o nounset
+            set -o pipefail
+
+            # Through `bash`: the sandbox has no /usr/bin/env for the shebang.
+            bin=$PWD/scripts/wezterm-mux-version
+            fixture=tests/wezterm/version-cases.json
+
+            count=0
+            n=$(jq length "$fixture")
+            i=0
+            while [ "$i" -lt "$n" ]; do
+              name=$(jq -r ".[$i].name" "$fixture")
+              gui=$(jq -r ".[$i].gui" "$fixture")
+              mux=$(jq -r ".[$i].mux" "$fixture")
+              want=$(jq -cS ".[$i] | {status, gui_hash, mux_hash}" "$fixture")
+              case $(jq -r ".[$i].status" "$fixture") in
+                match) want_rc=0 ;;
+                mismatch) want_rc=1 ;;
+                *) want_rc=2 ;;
+              esac
+              rc=0
+              got=$(bash "$bin" compare "$gui" "$mux") || rc=$?
+              got=$(printf '%s' "$got" | jq -cS .)
+              if [ "$got" != "$want" ] || [ "$rc" -ne "$want_rc" ]; then
+                echo "wezterm-mux-version-selftest: FAIL compare $name: wanted $want exit $want_rc, got $got exit $rc"
+                exit 1
+              fi
+              echo "wezterm-mux-version-selftest: ok compare $name -> $got exit $rc"
+              count=$((count + 1))
+              i=$((i + 1))
+            done
+
+            # Zero cases means the fixture stopped being read, not that the rule holds.
+            if [ "$count" -eq 0 ]; then
+              echo "wezterm-mux-version-selftest: the fixture yielded no cases"
+              exit 1
+            fi
+
+            rc=0
+            bash "$bin" compare only-one > /dev/null 2>&1 || rc=$?
+            if [ "$rc" -ne 64 ]; then
+              echo "wezterm-mux-version-selftest: FAIL usage: one argument wanted exit 64, got $rc"
+              exit 1
+            fi
+            echo "wezterm-mux-version-selftest: ok usage -> exit 64"
+
+            BASH_BIN=$(command -v bash)
+            server_case() { # name want_rc
+              rc=0
+              WEZTERM_MUX_VERSION_PROC="$TMPDIR/$1/proc" bash "$bin" server \
+                > "$TMPDIR/$1.out" 2> "$TMPDIR/$1.err" || rc=$?
+              if [ "$rc" -ne "$2" ]; then
+                echo "wezterm-mux-version-selftest: FAIL server $1: wanted exit $2, got $rc"
+                cat "$TMPDIR/$1.out" "$TMPDIR/$1.err"
+                exit 1
+              fi
+            }
+
+            # live: a running server, plus an unrelated process that must be skipped.
+            mkdir -p "$TMPDIR/live/proc/100" "$TMPDIR/live/proc/200" "$TMPDIR/store-a/bin"
+            touch "$TMPDIR/store-a/bin/wezterm-mux-server"
+            printf '#!%s\necho "wezterm 20261209-035438-661fc4d7"\n' "$BASH_BIN" \
+              > "$TMPDIR/store-a/bin/wezterm"
+            chmod +x "$TMPDIR/store-a/bin/wezterm"
+            ln -s "$TMPDIR/store-a/bin/wezterm-mux-server" "$TMPDIR/live/proc/100/exe"
+            ln -s /bin/sh "$TMPDIR/live/proc/200/exe"
+            server_case live 0
+            if [ "$(cat "$TMPDIR/live.out")" != "wezterm 20261209-035438-661fc4d7" ]; then
+              echo "wezterm-mux-version-selftest: FAIL server live: stdout was '$(cat "$TMPDIR/live.out")'"
+              exit 1
+            fi
+            echo "wezterm-mux-version-selftest: ok server live -> exit 0"
+
+            mkdir -p "$TMPDIR/none/proc/200"
+            ln -s /bin/sh "$TMPDIR/none/proc/200/exe"
+            server_case none 3
+            echo "wezterm-mux-version-selftest: ok server none -> exit 3"
+
+            # The kernel appends " (deleted)" to the link text; the target is gone.
+            mkdir -p "$TMPDIR/deleted/proc/300"
+            ln -s "$TMPDIR/gone/bin/wezterm-mux-server (deleted)" "$TMPDIR/deleted/proc/300/exe"
+            server_case deleted 4
+            echo "wezterm-mux-version-selftest: ok server deleted -> exit 4"
+
+            echo "wezterm-mux-version-selftest: $count compare case(s) and 3 server case(s) asserted"
+            touch "$out"
+          '';
+
           # ~2,700 lines of bash run real work here -- the fleet control plane, two
           # measurement tools whose output is committed, and nine hook scripts that
           # gate every tool call -- and none of it was analysed. The bug this found on
