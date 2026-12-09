@@ -15,6 +15,7 @@
   xdg.configFile."wezterm/keybindings.lua".source = ../wezterm/keybindings.lua;
   xdg.configFile."wezterm/mouse.lua".source = ../wezterm/mouse.lua;
   xdg.configFile."wezterm/mux.lua".source = ../wezterm/mux.lua;
+  xdg.configFile."wezterm/mux_version.lua".source = ../wezterm/mux_version.lua;
   xdg.configFile."wezterm/performance.lua".source = ../wezterm/performance.lua;
   xdg.configFile."wezterm/platform.lua".source = ../wezterm/platform.lua;
   xdg.configFile."wezterm/sysinfo.lua".source = ../wezterm/sysinfo.lua;

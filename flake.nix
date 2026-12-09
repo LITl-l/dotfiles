@@ -574,6 +574,33 @@
             touch "$out"
           '';
 
+          # The Lua half of the same rule, run over the same fixture. mux_version.lua
+          # does not require 'wezterm', so unlike the rest of wezterm/ it can be
+          # loaded and asserted on here rather than only parsed.
+          wezterm-mux-version-lua = pkgs.runCommand "wezterm-mux-version-lua"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.lua5_4 pkgs.jq ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+
+            set -o errexit
+            set -o nounset
+            set -o pipefail
+
+            jq -r '
+              def lua: if . == null then "nil" else @json end;
+              "return {\n"
+              + (map("  { name = \(.name | lua), gui = \(.gui | lua), mux = \(.mux | lua), status = \(.status | lua), gui_hash = \(.gui_hash | lua), mux_hash = \(.mux_hash | lua) },") | join("\n"))
+              + "\n}"
+            ' tests/wezterm/version-cases.json > "$TMPDIR/cases.lua"
+
+            lua tests/wezterm/mux_version_test.lua "$TMPDIR/cases.lua" wezterm
+            touch "$out"
+          '';
+
           # ~2,700 lines of bash run real work here -- the fleet control plane, two
           # measurement tools whose output is committed, and nine hook scripts that
           # gate every tool call -- and none of it was analysed. The bug this found on
