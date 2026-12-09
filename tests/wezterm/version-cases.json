@@ -1,0 +1,9 @@
+[
+  { "name": "exact", "gui": "20261209-045438-661fc4d7", "mux": "wezterm 20261209-045438-661fc4d7", "status": "match", "gui_hash": "661fc4d7", "mux_hash": "661fc4d7" },
+  { "name": "tz-skew", "gui": "20261209-045438-661fc4d7", "mux": "wezterm 20261209-035438-661fc4d7", "status": "match", "gui_hash": "661fc4d7", "mux_hash": "661fc4d7" },
+  { "name": "crlf", "gui": "wezterm 20261209-045438-661fc4d7\r", "mux": "wezterm 20261209-035438-661fc4d7", "status": "match", "gui_hash": "661fc4d7", "mux_hash": "661fc4d7" },
+  { "name": "old-gui", "gui": "20240203-110809-5046fc22", "mux": "wezterm 20261209-035438-661fc4d7", "status": "mismatch", "gui_hash": "5046fc22", "mux_hash": "661fc4d7" },
+  { "name": "nixpkgs", "gui": "20261209-045438-661fc4d7", "mux": "wezterm 0-unstable-2026-11-20", "status": "unknown", "gui_hash": "661fc4d7", "mux_hash": null },
+  { "name": "empty-mux", "gui": "20261209-045438-661fc4d7", "mux": "", "status": "unknown", "gui_hash": "661fc4d7", "mux_hash": null },
+  { "name": "dirty", "gui": "20261209-045438-661fc4d7", "mux": "wezterm 20261209-035438-661fc4d7-dirty", "status": "unknown", "gui_hash": "661fc4d7", "mux_hash": null }
+]

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# wezterm-mux-version -- tell whether the Windows GUI and the WSL mux server
+# were built from the same commit.
+#
+#   wezterm-mux-version compare <gui-version> <mux-version>
+#       One JSON line {status, gui_hash, mux_hash}.
+#       exit 0 match, 1 mismatch, 2 unknown, 64 usage.
+#   wezterm-mux-version server
+#       `wezterm --version` of the binary beside the RUNNING wezterm-mux-server.
+#       exit 3 no server, 4 the server's binary was deleted (garbage-collected).
+#
+# Only the trailing commit hash is compared: the timestamp in the version is
+# rendered in the build's local zone, so the Windows nightly and the Nix build
+# of one commit differ by the UTC offset.
+#
+# `server` must not need jq: the GUI runs it through `wsl.exe --`, with no PATH.
+set -o errexit
+set -o nounset
+set -o pipefail
+
+# The bracket ranges below must mean ASCII, as Lua's do.
+export LC_ALL=C
+
+usage() {
+  echo "usage: wezterm-mux-version compare <gui-version> <mux-version>" >&2
+  echo "       wezterm-mux-version server" >&2
+  exit 64
+}
+
+# Prints the hash, or nothing when the string is not a nightly-shaped version.
+hash_of() {
+  local s=$1 tok
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  tok=${s##*[[:space:]]}
+  if [[ $tok =~ ^[0-9]{8}-[0-9]{6}-([0-9a-f]{8})$ ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  fi
+}
+
+compare() {
+  [ "$#" -eq 2 ] || usage
+  local g m status rc
+  g=$(hash_of "$1")
+  m=$(hash_of "$2")
+  if [ -z "$g" ] || [ -z "$m" ]; then
+    status=unknown rc=2
+  elif [ "$g" = "$m" ]; then
+    status=match rc=0
+  else
+    status=mismatch rc=1
+  fi
+  jq -nc --arg s "$status" --arg g "$g" --arg m "$m" \
+    '{status: $s,
+      gui_hash: ($g | if . == "" then null else . end),
+      mux_hash: ($m | if . == "" then null else . end)}'
+  return "$rc"
+}
+
+server() {
+  [ "$#" -eq 0 ] || usage
+  local proc=${WEZTERM_MUX_VERSION_PROC:-/proc} exe target
+  for exe in "$proc"/[0-9]*/exe; do
+    # Other users' processes are unreadable; that is not an error here.
+    target=$(readlink "$exe" 2> /dev/null) || continue
+    case $target in
+      # Decided from the link text, not by stat: the kernel marks it.
+      */bin/wezterm-mux-server' (deleted)')
+        echo "wezterm-mux-version: the running server's binary is gone: $target" >&2
+        exit 4
+        ;;
+      */bin/wezterm-mux-server)
+        exec "${target%/wezterm-mux-server}/wezterm" --version
+        ;;
+    esac
+  done
+  echo "wezterm-mux-version: no running wezterm-mux-server" >&2
+  exit 3
+}
+
+[ "$#" -ge 1 ] || usage
+cmd=$1
+shift
+case $cmd in
+  compare) compare "$@" ;;
+  server) server "$@" ;;
+  *) usage ;;
+esac
