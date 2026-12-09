@@ -1,6 +1,7 @@
 -- Keyboard shortcuts configuration with leader key
 local wezterm = require 'wezterm'
 local platform = require 'platform'
+local mux = require 'mux'
 
 local M = {}
 
@@ -161,6 +162,19 @@ function M.apply(config)
       action = wezterm.action.PasteFrom 'Clipboard',
     },
   }
+
+  -- Attach to the WSL mux. The version check runs BEFORE the attach so the
+  -- warning still appears when a codec mismatch makes the attach itself fail.
+  if platform.is_windows then
+    table.insert(config.keys, {
+      key = 'a',
+      mods = 'LEADER',
+      action = wezterm.action_callback(function(window, pane)
+        mux.check_version(window)
+        window:perform_action(wezterm.action.AttachDomain(mux.wsl_domain), pane)
+      end),
+    })
+  end
 end
 
 return M
