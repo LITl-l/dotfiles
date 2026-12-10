@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# plugin-version-check — did every local Claude Code plugin that changed get a new version?
+#
+# Exit 0 = every changed plugin carries a higher version. Exit 1 = at least one does not,
+# names on stdout. Exit 2 = the script was called wrongly or could not read the tree,
+# which is a wiring fault and must be LOUD: a refusal and a broken check must never look
+# alike.
+#
+# WHY THIS EXISTS. Claude Code keeps an installed plugin in a cache keyed by the version
+# its plugin.json declares, and `claude plugin update` swaps that cache only when the
+# version differs. Edit a skill under claude/marketplaces/local/plugins/<name>/ and leave
+# the version alone, and `./install.sh --update` reports success while every machine
+# keeps loading the old copy. Nothing anywhere says so; the stale skill is noticed, if at
+# all, when it gives an answer the repo no longer agrees with. So the check runs where
+# the edit is made, on the diff, before the change reaches main.
+#
+# WHAT COUNTS AS A CHANGE. Any file under the plugin's directory, plugin.json included:
+# a new description is served from the same cache as a new skill. A plugin with no
+# version at --base (new, or never versioned) has nothing to compare against, and a
+# plugin absent at --head was removed; both pass, provided --head declares a version.
+#
+# WHY HIGHER, NOT MERELY DIFFERENT. A lowered version also differs, but it moves the
+# number backwards past what is already installed somewhere, and the next honest bump
+# can land on a version an earlier cache already holds. Comparison is `sort -V`, which
+# orders 0.10.0 after 0.9.0 the way a person would.
+#
+# Usage:
+#   plugin-version-check --base REV [--head REV] [--repo DIR]
+#
+#   --base   the revision the change is measured from (required)
+#   --head   the revision under test (default: HEAD)
+#   --repo   the repository (default: the current directory)
+
+set -o errexit
+set -o nounset
+set -o pipefail
+
+PLUGINS_DIR=claude/marketplaces/local/plugins
+
+die() {
+  echo "plugin-version-check: $*" >&2
+  exit 2
+}
+
+repo=.
+base=
+head=HEAD
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --base) base=${2:-}; shift 2 || die "--base needs a revision" ;;
+    --head) head=${2:-}; shift 2 || die "--head needs a revision" ;;
+    --repo) repo=${2:-}; shift 2 || die "--repo needs a directory" ;;
+    -h|--help) sed -n '2,/^$/{s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[[ -n "$base" ]] || die "--base is required"
+command -v jq >/dev/null 2>&1 || die "jq not found"
+command -v git >/dev/null 2>&1 || die "git not found"
+
+g() { git -C "$repo" "$@"; }
+
+# A revision that does not resolve must not read as "no plugin changed": that is the
+# vacuous pass, and it is exactly what a shallow CI checkout produces.
+base_sha=$(g rev-parse --verify --quiet "$base^{commit}") || die "cannot resolve --base $base (shallow checkout?)"
+head_sha=$(g rev-parse --verify --quiet "$head^{commit}") || die "cannot resolve --head $head"
+
+# version of a plugin at a revision; empty when the plugin.json is absent there.
+# A plugin.json that exists but is not JSON is a fault, not "no version".
+version_at() {
+  local rev=$1 name=$2 path="$PLUGINS_DIR/$2/.claude-plugin/plugin.json" json
+  json=$(g show "$rev:$path" 2>/dev/null) || return 0
+  printf '%s' "$json" | jq -er '.version // ""' 2>/dev/null \
+    || die "$path at ${rev:0:12} is not valid JSON"
+}
+
+# Plugins are enumerated from the tree at --head rather than from a list kept here, so
+# a plugin added tomorrow is checked with no edit to this file.
+mapfile -t plugins < <(g ls-tree --name-only "$head_sha" "$PLUGINS_DIR/" | sed "s|^$PLUGINS_DIR/||")
+
+# Zero plugins means the path moved or the tree could not be read, not that every
+# plugin passed.
+[[ ${#plugins[@]} -gt 0 ]] || die "no plugin directory under $PLUGINS_DIR at ${head_sha:0:12}"
+
+failed=0
+for name in "${plugins[@]}"; do
+  dir="$PLUGINS_DIR/$name"
+
+  if g diff --quiet "$base_sha" "$head_sha" -- "$dir"; then
+    echo "unchanged  $name"
+    continue
+  fi
+
+  new=$(version_at "$head_sha" "$name")
+  old=$(version_at "$base_sha" "$name")
+
+  if [[ -z "$new" ]]; then
+    echo "FAIL       $name: changed, but $dir/.claude-plugin/plugin.json has no \"version\""
+    failed=1
+    continue
+  fi
+
+  if [[ "$new" == "$old" ]]; then
+    echo "FAIL       $name: changed, version still $old"
+    failed=1
+    continue
+  fi
+
+  # An empty $old (new at --base, or versionless there) sorts first, so it passes here
+  # without a branch of its own.
+  highest=$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)
+  if [[ "$highest" != "$new" ]]; then
+    echo "FAIL       $name: changed, version went down $old -> $new"
+    failed=1
+    continue
+  fi
+
+  echo "ok         $name: ${old:-(none)} -> $new"
+done
+
+if [[ $failed -ne 0 ]]; then
+  echo
+  echo "Raise \"version\" in each failing plugin's .claude-plugin/plugin.json."
+  echo "Without it \`claude plugin update\` keeps serving the cached copy."
+  exit 1
+fi

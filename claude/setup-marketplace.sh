@@ -287,6 +287,10 @@ install() {
 # reinstall: that tore down working plugins and the context7 MCP server on every
 # single home-manager switch. The plain run that activation makes stays
 # install-only, so a switch never pulls plugin versions nobody asked for.
+#
+# "A plugin whose version was bumped" is the whole trigger: an edit that leaves
+# plugin.json's version alone is not picked up here at all. scripts/plugin-version-check
+# refuses such an edit in CI (the plugin-version job in nix-check.yml).
 update() {
   check_prereqs
 
