@@ -8,9 +8,15 @@
 -- committed to this repo.
 --
 -- wsl-mux -- the Windows GUI attached to the wezterm-mux-server user service
--- in WSL (modules/wezterm.nix), so panes outlive the GUI. Through `cli proxy`
--- because WSL2 has no AF_UNIX interop for a direct socket_path. Windows-only:
--- the mux server itself loads this file on the Linux side.
+-- in WSL (modules/wezterm.nix), so panes outlive the GUI. An ssh domain against
+-- the loopback-only sshd in nixos/configuration.nix, not a unix domain whose
+-- proxy_command runs `wsl.exe ... wezterm cli proxy`: wezterm gives that child
+-- a Winsock socketpair as stdio and wsl.exe never writes the replies back, so
+-- the attach hangs at "Checking server version" (and WSL2 has no AF_UNIX
+-- interop for a direct socket_path). Windows-only: the mux server itself loads
+-- this file on the Linux side.
+-- Its known_hosts file is dedicated and must be seeded once after the sshd
+-- exists: wezterm's libssh ignores StrictHostKeyChecking=no and prompts.
 
 local wezterm = require 'wezterm'
 local platform = require 'platform'
@@ -24,6 +30,10 @@ local MUX_NAME      = 'mux:wez-mux'
 local WSL_DOMAIN = 'wsl-mux'
 local WSL_DISTRO = 'NixOS'
 local WSL_PROFILE_BIN = '/home/nixos/.nix-profile/bin/'
+local WSL_SSH_ADDRESS = '127.0.0.1:2222'
+local WSL_SSH_USER = 'nixos'
+local WSL_SSH_KEY = 'wezterm_wsl_mux'
+local WSL_KNOWN_HOSTS = 'known_hosts_wezterm_wsl'
 
 -- Toasts when the mux server was not built from the GUI's commit, or when its
 -- version cannot be read at all: an unreadable version is not a pass.
@@ -65,10 +75,18 @@ function M.apply(config)
   })
 
   if platform.is_windows then
-    config.unix_domains = config.unix_domains or {}
-    table.insert(config.unix_domains, {
-      name          = WSL_DOMAIN,
-      proxy_command = { 'wsl.exe', '-d', WSL_DISTRO, '--', WSL_PROFILE_BIN .. 'wezterm', 'cli', 'proxy' },
+    local ssh_dir = wezterm.home_dir .. '\\.ssh\\'
+    table.insert(config.ssh_domains, {
+      name                = WSL_DOMAIN,
+      remote_address      = WSL_SSH_ADDRESS,
+      username            = WSL_SSH_USER,
+      multiplexing        = 'WezTerm',
+      assume_shell        = 'Posix',
+      remote_wezterm_path = WSL_PROFILE_BIN .. 'wezterm',
+      ssh_option          = {
+        identityfile       = ssh_dir .. WSL_SSH_KEY,
+        userknownhostsfile = ssh_dir .. WSL_KNOWN_HOSTS,
+      },
     })
 
     table.insert(config.launch_menu, {
