@@ -330,7 +330,7 @@
   "effortLevel": "high",
   "modelSettings": {
     "claude-opus-5-5": {
-      "autoCompactWindow": 400000
+      "autoCompactWindow": "auto"
     }
   },
   "askUserQuestionTimeout": "never",
@@ -344,5 +344,6 @@
   "switchModelsOnFlag": true,
   "crossSessionInbound": "accept",
   "inputNeededNotifEnabled": false,
+  "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true
 }
