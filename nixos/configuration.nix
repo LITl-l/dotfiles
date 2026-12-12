@@ -37,6 +37,39 @@
     "podman"
   ];
 
+  # sshd for the Windows WezTerm GUI's `wsl-mux` ssh domain; wezterm/mux.lua
+  # records why not wsl.exe. Loopback-only on a non-default port; widening
+  # listenAddress is the one change remote access would need.
+  # PAM stays on: pam_systemd sets XDG_RUNTIME_DIR, which `wezterm cli proxy`
+  # needs to find the mux socket.
+  services.openssh =
+    let
+      listenAddress = "127.0.0.1";
+      port = 2222;
+    in
+    {
+      enable = true;
+      ports = [ port ];
+      listenAddresses = [
+        {
+          addr = listenAddress;
+          inherit port;
+        }
+      ];
+      openFirewall = false;
+      settings = {
+        PasswordAuthentication = false;
+        KbdInteractiveAuthentication = false;
+        PermitRootLogin = "no";
+        AllowUsers = [ "nixos" ];
+      };
+    };
+
+  # Private half: C:\Users\lith\.ssh\wezterm_wsl_mux on the Windows host.
+  users.users.nixos.openssh.authorizedKeys.keys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxfMv2s1LqZsZD7xUargADXAvAkovZ+8aYPHvz52V4x wezterm-wsl-mux"
+  ];
+
   # nix-ld: run unpatched dynamic binaries on NixOS
   programs.nix-ld.enable = true;
   programs.nix-ld.libraries = with pkgs; [
