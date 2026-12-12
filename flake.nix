@@ -797,6 +797,125 @@
             touch "$out"
           '';
 
+          # scripts/plugin-version-check fails a change that edits a local Claude Code
+          # plugin without raising its version, because `claude plugin update` would
+          # then keep serving the cached copy. What has to be proved is that it fails
+          # exactly then: a check that passes everything is indistinguishable from one
+          # that works until the day a stale skill is noticed by hand.
+          #
+          # The fixture repository starts from the committed plugin tree, not from a
+          # plugin written here, so the plugin.json shape under test is the real one.
+          # Each case is one commit on top of that base and one expected exit code.
+          plugin-version-selftest = pkgs.runCommand "plugin-version-selftest"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.bash pkgs.git pkgs.jq ];
+            } ''
+            set -o errexit
+
+            export HOME="$TMPDIR"
+            export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@localhost
+            export GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@localhost
+
+            # Through `bash`, not the shebang: the build sandbox has no /usr/bin/env.
+            bin=$src/scripts/plugin-version-check
+            plugins=claude/marketplaces/local/plugins
+
+            repo=$TMPDIR/repo
+            mkdir -p "$repo/$plugins"
+            cp -R "$src/$plugins/." "$repo/$plugins/"
+            chmod -R u+w "$repo"
+            echo base > "$repo/README"
+            git -C "$repo" init -q
+            git -C "$repo" add -A
+            git -C "$repo" commit -qm base
+            base=$(git -C "$repo" rev-parse HEAD)
+
+            # Any committed plugin will do; the first keeps the choice out of this file.
+            name=$(ls "$repo/$plugins" | head -n 1)
+            pj=$plugins/$name/.claude-plugin/plugin.json
+            old=$(jq -r .version "$repo/$pj")
+            echo "selftest: fixture plugin $name at $old"
+
+            setver() { jq --arg v "$1" '.version = $v' "$repo/$pj" > "$TMPDIR/pj" && mv "$TMPDIR/pj" "$repo/$pj"; }
+            touchskill() { echo "edited" >> "$repo/$plugins/$name/selftest-edit.md"; }
+
+            count=0
+            # case NAME EXPECTED_EXIT [--base REV]: commit the working tree, run the
+            # check from $base (or the given rev) to the new commit, reset to $base.
+            case_() {
+              local label=$1 want=$2 from=''${3:-$base} got=0
+              git -C "$repo" add -A
+              git -C "$repo" commit -qm "$label" --allow-empty
+              bash "$bin" --repo "$repo" --base "$from" --head HEAD > "$TMPDIR/out" 2>&1 || got=$?
+              if [ "$got" -ne "$want" ]; then
+                echo "selftest FAIL: $label: exit $got, want $want"
+                cat "$TMPDIR/out"
+                exit 1
+              fi
+              echo "selftest ok:   $label (exit $got)"
+              git -C "$repo" reset -q --hard "$base"
+              git -C "$repo" clean -qfdx
+              count=$((count + 1))
+            }
+
+            case_ "nothing changed" 0
+
+            echo x >> "$repo/README"
+            case_ "a change outside the plugins" 0
+
+            touchskill
+            case_ "a plugin edited, version unchanged" 1
+            grep -q "FAIL .*$name: changed, version still $old" "$TMPDIR/out" \
+              || { echo "selftest FAIL: the refusal does not name $name"; exit 1; }
+
+            touchskill; setver 999.0.0
+            case_ "a plugin edited, version raised" 0
+
+            # plugin.json itself is part of the plugin: a new description is cached too.
+            jq '.description = "selftest"' "$repo/$pj" > "$TMPDIR/pj" && mv "$TMPDIR/pj" "$repo/$pj"
+            case_ "only plugin.json edited, version unchanged" 1
+
+            touchskill; setver 0.0.0
+            case_ "a plugin edited, version lowered" 1
+            grep -q "FAIL .*$name: changed, version went down" "$TMPDIR/out" \
+              || { echo "selftest FAIL: a lowered version is not reported as one"; cat "$TMPDIR/out"; exit 1; }
+
+            # 0.10.0 after 0.9.0: a string comparison would call this a downgrade.
+            setver 0.9.0
+            git -C "$repo" commit -qam nine
+            nine=$(git -C "$repo" rev-parse HEAD)
+            touchskill; setver 0.10.0
+            case_ "0.9.0 -> 0.10.0" 0 "$nine"
+
+            touchskill; jq 'del(.version)' "$repo/$pj" > "$TMPDIR/pj" && mv "$TMPDIR/pj" "$repo/$pj"
+            case_ "a plugin edited, version removed" 1
+            # Named, not just refused: without its own check the removal still exits 1,
+            # reported as a downgrade to an empty version, which misleads the fix.
+            grep -q "FAIL .*$name: changed, but .* has no \"version\"" "$TMPDIR/out" \
+              || { echo "selftest FAIL: a removed version is not reported as missing"; cat "$TMPDIR/out"; exit 1; }
+
+            mkdir -p "$repo/$plugins/selftest-new/.claude-plugin"
+            echo '{"name":"selftest-new","version":"0.1.0"}' > "$repo/$plugins/selftest-new/.claude-plugin/plugin.json"
+            case_ "a new plugin" 0
+
+            touchskill; echo 'not json' > "$repo/$pj"
+            case_ "plugin.json that is not JSON" 2
+
+            case_ "a --base that does not resolve" 2 0000000000000000000000000000000000000000
+
+            # The path moving must not read as "every plugin passed".
+            git -C "$repo" rm -rq "$plugins"
+            case_ "no plugin directory at all" 2
+
+            if [ "$count" -ne 12 ]; then
+              echo "selftest: ran $count cases, expected 12"
+              exit 1
+            fi
+            echo "selftest: $count cases"
+            touch "$out"
+          '';
+
           # WHY A SELF-TEST WITH A FAKE DAEMON. The guard's whole job is to believe the
           # session inventory and act on it, so what has to be tested is what it does
           # when the inventory says each of the things it can say: a live session here,

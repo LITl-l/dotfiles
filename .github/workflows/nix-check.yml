@@ -298,6 +298,46 @@ jobs:
           fi
           echo "✅ NixOS WSL build successful"
 
+  # A local plugin edited without a version bump is served from Claude Code's cache by
+  # `claude plugin update` forever, and `./install.sh --update` says nothing about it.
+  # The logic and why it refuses are in scripts/plugin-version-check; its self-test is
+  # the plugin-version-selftest flake check, which flake-check runs.
+  plugin-version:
+    name: Local plugins changed with a version bump
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # The base revision has to be present. At the default depth of 1 it is not,
+          # and the script exits 2 rather than compare against nothing.
+          fetch-depth: 0
+
+      # The base is the revision this change lands on top of:
+      #   pull_request  HEAD is GitHub's merge commit, so its first parent is the base
+      #                 tip it was merged onto, and HEAD^1..HEAD is exactly the PR.
+      #   push          the ref's previous tip. A new branch has none (all zeros), and
+      #                 its parent commit is the closest honest answer.
+      #   dispatch      no event to read; the last commit is checked.
+      - name: Check every changed plugin raised its version
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base=HEAD^1 ;;
+            push)
+              if [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ]; then
+                base=HEAD^1
+              else
+                base=$BEFORE
+              fi
+              ;;
+            *) base=HEAD^1 ;;
+          esac
+          echo "Comparing $base..HEAD"
+          ./scripts/plugin-version-check --base "$base" --head HEAD
+
   test-format:
     name: Check Nix Formatting
     runs-on: ubuntu-latest
@@ -328,6 +368,7 @@ jobs:
       - build-linux
       - build-wsl
       - build-nixos-wsl
+      - plugin-version
       - test-format
     if: always()
     steps:
