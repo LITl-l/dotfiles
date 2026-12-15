@@ -1,4 +1,4 @@
-# NixOS system configuration for WSL2 + Hyprland
+# NixOS system configuration for WSL2
 # This file is a reference copy of /etc/nixos/configuration.nix
 # Apply with: sudo cp nixos/configuration.nix /etc/nixos/configuration.nix && sudo nixos-rebuild switch
 { config
@@ -19,21 +19,15 @@
   # Required for the `wsl-clipboard-image-hook.sh` Windows→WSL image bridge.
   wsl.interop.register = true;
 
-  # vkms kernel module (requires custom WSL2 kernel with CONFIG_DRM_VKMS=m).
   # tun is needed so pasta can create its TAP device for rootless container
   # networking; /dev/net/tun is otherwise absent on this WSL build.
   boot.kernelModules = [
-    "vkms"
     "tun"
     "bridge"
     "br_netfilter"
   ];
 
-  # seatd for Wayland compositor device access
-  services.seatd.enable = true;
   users.users.nixos.extraGroups = [
-    "seat"
-    "video"
     "podman"
   ];
 
@@ -99,12 +93,8 @@
     xorg.libxcb
   ];
 
-  # System-level packages for Hyprland compositor
+  # passt provides pasta, podman's rootless network backend (see below).
   environment.systemPackages = with pkgs; [
-    hyprland
-    foot
-    wayvnc
-    seatd
     passt
   ];
 

@@ -79,7 +79,6 @@
             };
             targets.genericLinux.enable = true;
             # WSL-specific settings
-            dotfiles.hyprland.enable = true;
             dotfiles.llamaCpp.cuda.enable = cuda;
             dotfiles.wezterm.mux.enable = true;
             # nvidia-smi ships with the Windows driver, not nixpkgs, so it runs through
@@ -124,8 +123,6 @@
                 stateVersion = "24.05";
               };
               targets.genericLinux.enable = true;
-              # WSL-specific settings
-              dotfiles.hyprland.enable = true;
             }
           ];
           extraSpecialArgs = { inherit inputs; };

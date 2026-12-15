@@ -2,7 +2,7 @@ name: Install Script Verification
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main ]
     paths:
       - 'install.sh'
       - 'flake.nix'
@@ -12,7 +12,7 @@ on:
       - 'pkgs/nix-manager.nix'
       - '.github/workflows/install-verify.yml'
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main ]
     paths:
       - 'install.sh'
       - 'flake.nix'
