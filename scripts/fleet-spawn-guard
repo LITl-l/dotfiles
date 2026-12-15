@@ -1,62 +1,25 @@
 #!/usr/bin/env bash
 # fleet-spawn-guard — do not start a second worker session where one is already working.
 #
-# SCOPE, STATED NARROWLY ON PURPOSE. This guards `fleet spawn`, and only that. It stops
-# a second DISPATCHED WORKER SESSION entering a directory where a live one is already
-# working. It does NOT stop the orchestrator -- or a human, an editor, a build -- from
-# running commands in that same checkout, and on 2026-11-19 that is what actually
-# collided. Read this as "fleet will not dispatch a second worker here", never as "this
-# checkout is protected".
+# Scope: `fleet spawn` only. It does NOT protect the checkout from the orchestrator, a
+# human, an editor or a build -- and that is what actually collided on 2026-11-19.
 #
-# WHO DECIDES, AND WHY IT IS NOT /proc. The background daemon owns worker sessions: it
-# creates them, assigns their directories, and knows when they end. An earlier version
-# of this guard asked /proc about a process it picked out by its working directory --
-# but the worker is not a process this side ever creates. `claude --bg` is a request to
-# the daemon, which CLAIMS AN ALREADY-RUNNING PROCESS from a pre-warmed pool and chdirs
-# it into place. Measured on 2.1.325: pid 3851140 was sitting idle in the daemon's spare
-# directory at 09:50 and was serving a worktree at 10:45, same pid, same parent, only
-# the cwd moved. So any pid this script could name is a process it guessed at, and a
-# guess is exactly what the inventory does not have to make. Ask the owner.
+# The daemon's inventory decides, not /proc: `claude --bg` claims a pre-warmed process
+# and chdirs it into place, so no pid this side could pick out by cwd is trustworthy.
 #
-# THE PROPERTIES, in the domain that actually has the entities:
-#   P1  at no time are two live worker sessions working in one directory
-#   P2  when a session ends, by exit or crash, the directory becomes available again
-#       with no manual cleanup
-#   P3  MOOT BY CONSTRUCTION -- see below
-#   P4  a live session is never displaced by a contender
+# Properties: P1 never two live workers in one directory; P2 a directory frees itself
+# when its session ends; P3 nothing to reclaim, because no lease or record is stored (a
+# shadow copy of daemon state is what can disagree with reality); P4 never displaces a
+# live session -- the only effects are "refuse" and "run the command".
 #
-# P3 IS MOOT, AND THAT IS THE POINT. There is nothing to reclaim because nothing is
-# stored. This guard writes no lease, no record, no pid, no timestamp and no expiry; it
-# asks a question and either refuses or dispatches. A reclaim step can only exist where
-# a grant outlives the thing it was granted to, and here none does. The previous design
-# needed P3 precisely because it kept a shadow copy of state the daemon already owned,
-# and a shadow copy is the thing that can disagree with reality.
+# flock(2) on the directory's own inode is held across ask AND dispatch, and released
+# only once the inventory shows the new session: a dispatch takes ~2 s and its
+# visibility after return is not guaranteed, so merely taking turns to ask lets two
+# spawns both see an empty directory.
 #
-# P4 IS ALSO STRUCTURAL: this script has no code that ends, evicts, rewrites or
-# displaces a session. Its only effects are "refuse" and "run the command".
-#
-# WHY THE LOCK SPANS THE DISPATCH AND NOT ONLY THE QUESTION. A dispatch takes seconds
-# (measured: 2112 ms) and the new session only becomes visible at the end of it. Two
-# spawns that merely take turns ASKING both see an empty directory and both dispatch --
-# that is the original incident, reproduced through a lock. So flock(2) is held across
-# ask-and-dispatch, and released only once the answer a later contender will get has
-# changed. The lock is on the DIRECTORY's own inode: there is no lock file to create,
-# name, collide or leave behind, and two spellings of one directory are one lock for
-# free.
-#
-# AND WHY IT IS CONFIRMED BEFORE THE LOCK DROPS. The dispatch returns the new session's
-# id, so the daemon has registered it by then; measured, it was in the inventory on the
-# first read after return. But that read took 1689 ms to complete, so the measurement
-# proves visibility within about 1.7 s of the return, NOT at the instant of it -- and
-# the instant of it is exactly when the next contender would look. Rather than rest P1
-# on a gap the measurement could not close, the guard re-asks under the still-held lock
-# and only releases once the directory answers "live". P1 then does not depend on how
-# fast registration is, which is not a promise anything made us.
-#
-# FAIL CLOSED, IN BOTH DIRECTIONS. A state this script does not recognise counts as
-# LIVE, and an inventory it cannot read at all is a refusal to dispatch. The harm is
-# asymmetric and the user chose this side: a wrong "not live" puts a second writer in a
-# checkout that already has one, while a wrong "live" makes somebody wait.
+# Fail closed: an unknown state counts as live and an unreadable inventory refuses. A
+# wrong "not live" puts a second writer in a checkout; a wrong "live" only makes
+# somebody wait.
 
 set -o errexit
 set -o nounset
@@ -69,23 +32,13 @@ SELF=${0##*/}
 LOCK_WAIT=60
 CONFIRM_WAIT=20
 
-# A SLOW OWNER MUST NOT BLOCK THE HOLDER. LOCK_WAIT bounds a contender waiting for the
-# lock and CONFIRM_WAIT bounds the confirmation loop, but neither bounds a single read
-# of the inventory, and that read happens WHILE THE DIRECTORY LOCK IS HELD. A daemon
-# that accepts the question and never answers would otherwise park the holder forever
-# and every later spawn behind it. Each read gets its own deadline; expiry is the loud
-# fail-closed exit, not a shrug.
+# Each inventory read is bounded too: it runs while the lock is held, so a daemon that
+# never answers would otherwise park every later spawn. Expiry fails closed.
 INVENTORY_WAIT=10
 
-# The states that mean a session is FINISHED. Everything else -- including a state this
-# script has never heard of, and including a missing state -- is NOT finished, and then
-# the process check below decides. Listing the terminal states rather than the live ones
-# is what makes an unknown state refuse instead of dispatch. `stopped` is terminal
-# because a stopped session is not working; a human can still `claude --resume` it, and
-# that path is outside this guard, which is about `fleet spawn`.
-#
-# `blocked` IS DELIBERATELY NOT ON THIS LIST. A worker parked on a permission prompt is
-# still there and can still resume and write, so calling it finished would break P1.
+# Terminal states are listed, not live ones, so an unknown or missing state refuses.
+# `stopped` is terminal (a human `--resume` is outside this guard). `blocked` is not: a
+# worker parked on a prompt can still resume and write.
 TERMINAL_STATES='["done","failed","stopped"]'
 
 die() { printf '%s: %s\n' "$SELF" "$*" >&2; exit 2; }
@@ -129,10 +82,8 @@ need flock
 need claude
 need timeout
 
-# The authority's answer, or failure. Two ways to fail are checked, because only one of
-# them is loud on its own: a non-zero exit, and output that is not a JSON array. The
-# second matters -- `2>/dev/null` plus a silent fallback is how a check stops checking
-# and still reports success.
+# The authority's answer, or failure. Non-JSON output is checked as well as the exit
+# status: `2>/dev/null` plus a silent fallback is how a check stops checking.
 inventory() {
   local out rc=0
   out=$(timeout "$INVENTORY_WAIT" claude agents --json --all 2> /dev/null) || rc=$?
@@ -141,13 +92,9 @@ inventory() {
     return 1
   fi
   [ "$rc" -eq 0 ] || return 1
-  # The shape check names the two fields the filter below actually reads. A bare
-  # `type == "array"` would accept an inventory whose rows had been renamed: the filter
-  # would then match nothing, and "no rows" reads as "free directory" -- fail-open, the
-  # one direction this guard must never fail in. Requiring the fields it depends on
-  # turns that into a loud refusal instead. It stops there on purpose: validating the
-  # rest of the schema would be this script keeping its own model of the daemon's data,
-  # which is the shadow copy the whole design exists to avoid.
+  # Require the two fields the filter reads: renamed fields would match nothing, and "no
+  # rows" reads as "free" -- fail-open. No further schema check, which would be a
+  # shadow model of the daemon's data.
   jq -e 'type == "array" and all(.[]; has("kind") and has("cwd"))' > /dev/null 2>&1 <<< "$out" \
     || return 1
   printf '%s\n' "$out"
@@ -156,16 +103,11 @@ inventory() {
 # Rows in the directory that are not FINISHED, as "pid<US>description". The pid field is
 # empty when the row does not report one.
 # $1 inventory JSON, $2 the directory resolved, $3 the directory as the caller spelled
-# it. Both spellings are compared because the daemon records a session's cwd as the
-# process has it, and a caller may well name the same directory through a symlink.
+# it. Both spellings are compared because the daemon records the process's cwd and a
+# caller may name the directory through a symlink.
 #
-# THE SEPARATOR MUST NOT BE WHITESPACE, and a tab is whitespace. With `IFS=$'\t'` bash
-# strips the leading separator of a row whose pid is empty and slides the description
-# into the pid field, leaving the description blank -- so a row reporting no pid
-# DISAPPEARED from the live list and its directory read as free. That is fail-open, the
-# one direction this guard must never fail in, and it was caught by the case for exactly
-# that row. scripts/fleet carries the same warning over the same bug; US (0x1f) is what
-# it uses, and what this uses.
+# The separator is US (0x1f), not a tab: with whitespace IFS, bash strips an empty pid
+# field and the row vanishes from the live list -- fail-open. scripts/fleet has the same.
 SEP=$'\x1f'
 candidate_sessions() {
   jq -r --argjson term "$TERMINAL_STATES" --arg d "$2" --arg g "$3" '
@@ -179,23 +121,10 @@ candidate_sessions() {
   ' <<< "$1"
 }
 
-# Is this pid still a running process?
-#
-# WHY /proc IS BACK, AND WHY IT IS NOT THE MISTAKE IT WAS BEFORE. The version this
-# replaced went looking for a process by its working directory and leased the directory
-# to whatever it found -- it GUESSED which process was the worker, and guessed wrong.
-# Here the daemon names the pid in the row it owns, and the only question put to the
-# kernel is "does that pid still exist". The authority still decides which process a
-# session is; the kernel only answers whether it is there.
-#
-# THIS CAN ONLY MOVE A ROW FROM LIVE TO FINISHED, NEVER THE OTHER WAY, so P1 does not
-# weaken: a directory is released only when the daemon's own pid for the session is one
-# the kernel says is gone. Fail closed everywhere else -- a row with no pid, an
-# unreadable pid, or no /proc to ask, all count as live.
-#
-# A ZOMBIE IS NOT RUNNING. /proc survives exit until the parent reaps, with the state
-# field at 'Z'. Counting that as live would hand P2 back to whether somebody remembers
-# to call wait(), which is the same bug in a new costume.
+# Is this pid still a running process? The daemon names the pid; /proc only says whether
+# it still exists, so this is not the old guess-by-cwd. It can only move a row from live
+# to finished: no pid, an unreadable pid or no /proc all count as live. A zombie ('Z')
+# is not running, or P2 would depend on somebody calling wait().
 PROC_AVAILABLE=0
 if [ -d /proc/self ]; then PROC_AVAILABLE=1; fi
 
@@ -212,13 +141,9 @@ pid_is_running() {
 }
 
 # One line per live worker session working in the directory: a row that is not finished
-# AND whose process the kernel still has.
-#
-# WHY THE SECOND HALF EXISTS AT ALL, in one sentence: without it a session that stops at
-# `blocked` holds its directory forever, because `blocked` is not a finished state and
-# never becomes one on its own. scripts/fleet's own header records a session that sat
-# `blocked` for six weeks. A guard that can make a directory permanently unspawnable is
-# worse than no guard, since today a spawn always succeeds.
+# AND whose process the kernel still has. Without the process check a session dead at
+# `blocked` would hold its directory forever (one sat six weeks), and a guard that makes
+# a directory permanently unspawnable is worse than none.
 live_sessions() {
   local rows pid desc
   rows=$(candidate_sessions "$@") || return 1
