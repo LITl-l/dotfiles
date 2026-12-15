@@ -17,6 +17,7 @@ in
 
       # WezTerm configuration files
       xdg.configFile."wezterm/wezterm.lua".source = ../wezterm/wezterm.lua;
+      xdg.configFile."wezterm/agent_state.lua".source = ../wezterm/agent_state.lua;
       xdg.configFile."wezterm/appearance.lua".source = ../wezterm/appearance.lua;
       xdg.configFile."wezterm/domains.lua".source = ../wezterm/domains.lua;
       xdg.configFile."wezterm/fonts.lua".source = ../wezterm/fonts.lua;

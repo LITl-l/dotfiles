@@ -602,6 +602,25 @@
             touch "$out"
           '';
 
+          # agent_state.lua is the agent display's decision logic with wezterm kept
+          # out, so the done settle window is asserted here instead of by watching
+          # a tab flicker.
+          wezterm-agent-state-lua = pkgs.runCommand "wezterm-agent-state-lua"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.lua5_4 ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+
+            set -o errexit
+            set -o nounset
+
+            lua tests/wezterm/agent_state_test.lua wezterm
+            touch "$out"
+          '';
+
           # ~2,700 lines of bash run real work here -- the fleet control plane, two
           # measurement tools whose output is committed, and nine hook scripts that
           # gate every tool call -- and none of it was analysed. The bug this found on
