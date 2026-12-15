@@ -1,8 +1,0 @@
-{
-  "permissions": {
-    "deny": [
-      "Read(/@ROOT@/autonomy/**/grader/**)",
-      "Read(/@ROOT@/**/autonomy/**/grader/**)"
-    ]
-  }
-}
