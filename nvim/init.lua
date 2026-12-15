@@ -10,9 +10,7 @@ end
 -- file runs. There is deliberately no clone-on-startup fallback: it cloned a
 -- second mini.nvim into pack/deps/start/ beside the Nix one in pack/hm/start/,
 -- both eager `start` packages, and `deps` sorts first -- so the editor silently
--- ran an unpinned copy while nix flake check tested the pinned one. The
--- standalone path installs the plugin in nvim/install.sh instead, where a human
--- runs it on purpose.
+-- ran an unpinned copy while nix flake check tested the pinned one.
 
 -- Load configuration modules
 require('config.options')   -- Basic options and settings

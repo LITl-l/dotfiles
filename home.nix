@@ -17,7 +17,6 @@ in
     ./modules/claude-code.nix
     ./modules/pi.nix
     ./modules/llama-cpp.nix
-    ./modules/hyprland.nix
   ];
 
   # Let Home Manager manage itself
