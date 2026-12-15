@@ -621,6 +621,150 @@
             touch "$out"
           '';
 
+          # The hook cannot be exercised live from a workspace (~/.claude points at
+          # the main checkout), so every behaviour it promises is pinned by a stdin
+          # fixture here. `claude agents` is faked because whether a session is
+          # background is the one input the sandbox cannot produce for real.
+          wezterm-agent-state-selftest = pkgs.runCommand "wezterm-agent-state-selftest"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.bash pkgs.jq pkgs.coreutils ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+
+            set -o errexit
+            set -o nounset
+            set -o pipefail
+
+            script=$PWD/claude/wezterm-agent-state.sh
+            fixture=tests/claude/wezterm-agent-state-cases.json
+            BASH_BIN=$(command -v bash)
+
+            fail() {
+              echo "wezterm-agent-state-selftest: FAIL $name: $1"
+              exit 1
+            }
+
+            count=0
+            n=$(jq length "$fixture")
+            i=0
+            while [ "$i" -lt "$n" ]; do
+              c=$(jq -c ".[$i]" "$fixture")
+              name=$(jq -r .name <<<"$c")
+              dir=$TMPDIR/case-$name
+              state=$dir/state
+              mkdir -p "$dir/bin" "$dir/home" "$dir/tmp" "$state/sessions"
+
+              for f in kind tries state; do
+                v=$(jq -r ".pre.$f // empty" <<<"$c")
+                if [ -n "$v" ]; then printf '%s\n' "$v" > "$state/sessions/s1.$f"; fi
+              done
+              if [ "$(jq -r '.pre.errtoast // false' <<<"$c")" = true ]; then
+                touch "$state/sessions/s1.errtoast"
+              fi
+              bytes=$(jq -r '.pre.events_bytes // empty' <<<"$c")
+              if [ -n "$bytes" ]; then head -c "$bytes" /dev/zero | tr '\0' x > "$state/events.jsonl"; fi
+              if [ "$(jq -r '.pre.state_dir_is_file // false' <<<"$c")" = true ]; then
+                rm -rf "$state"
+                echo occupied > "$state"
+              fi
+              before=0
+              if [ -f "$state/events.jsonl" ]; then before=$(wc -l < "$state/events.jsonl"); fi
+
+              jq -c '.agents // []' <<<"$c" > "$dir/agents.json"
+              if [ "$(jq -r '.agents_fail // false' <<<"$c")" = true ]; then
+                printf '#!%s\ntouch %s/agents-called\nexit 1\n' "$BASH_BIN" "$dir" > "$dir/bin/claude"
+              else
+                printf '#!%s\ntouch %s/agents-called\ncat %s/agents.json\n' "$BASH_BIN" "$dir" "$dir" > "$dir/bin/claude"
+              fi
+              chmod +x "$dir/bin/claude"
+
+              if [ "$(jq -r 'has("stdin_raw")' <<<"$c")" = true ]; then
+                jq -j .stdin_raw <<<"$c" > "$dir/stdin"
+              else
+                jq -c .stdin <<<"$c" > "$dir/stdin"
+              fi
+              mapfile -t case_env < <(jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"' <<<"$c")
+              mapfile -t case_args < <(jq -r '.args // [] | .[]' <<<"$c")
+
+              rc=0
+              # TMPDIR per case: the hook keeps its fallback errtoast marker there.
+              env -i PATH="$PATH" HOME="$dir/home" TMPDIR="$dir/tmp" \
+                WEZTERM_AGENTS_STATE_DIR="$state" WEZTERM_AGENTS_CLAUDE="$dir/bin/claude" \
+                "''${case_env[@]}" \
+                bash "$script" "''${case_args[@]}" < "$dir/stdin" > "$dir/stdout" 2> "$dir/stderr" || rc=$?
+              if [ "$rc" -ne 0 ]; then
+                cat "$dir/stderr"
+                fail "exit $rc, wanted 0"
+              fi
+
+              want=$(jq -cS '.want.stdout // empty' <<<"$c")
+              if [ -z "$want" ]; then
+                if [ -s "$dir/stdout" ] && [ "$(jq -r '.want | has("stdout")' <<<"$c")" = true ]; then
+                  fail "stdout wanted empty, got $(cat -v "$dir/stdout")"
+                fi
+              else
+                if [ "$(wc -l < "$dir/stdout")" -ne 1 ]; then
+                  fail "stdout wanted one line, got $(cat -v "$dir/stdout")"
+                fi
+                got=$(jq -cS . "$dir/stdout") || fail "stdout is not JSON: $(cat -v "$dir/stdout")"
+                if [ "$got" != "$want" ]; then
+                  fail "stdout wanted $(cat -v <<<"$want"), got $(cat -v <<<"$got")"
+                fi
+              fi
+
+              after=0
+              if [ -f "$state/events.jsonl" ]; then after=$(wc -l < "$state/events.jsonl"); fi
+              if [ "$(jq -r '.want.no_events // false' <<<"$c")" = true ] && [ "$after" -ne "$before" ]; then
+                fail "wanted no event line, got $(tail -n 1 "$state/events.jsonl")"
+              fi
+              wevent=$(jq -c '.want.event // empty' <<<"$c")
+              if [ -n "$wevent" ]; then
+                [ "$after" -gt "$before" ] || fail "wanted an event line, none was appended"
+                last=$(tail -n 1 "$state/events.jsonl")
+                jq -e --argjson w "$wevent" 'has("ts") and (del(.ts) | contains($w))' <<<"$last" > /dev/null \
+                  || fail "event wanted to contain $wevent, got $last"
+              fi
+
+              if [ "$(jq -r '.want | has("kind_after")' <<<"$c")" = true ]; then
+                wkind=$(jq -r '.want.kind_after // ""' <<<"$c")
+                gkind=$(cat "$state/sessions/s1.kind" 2>/dev/null || true)
+                [ "$gkind" = "$wkind" ] || fail "kind_after wanted '$wkind', got '$gkind'"
+              fi
+              wtries=$(jq -r '.want.tries_after // empty' <<<"$c")
+              if [ -n "$wtries" ]; then
+                gtries=$(cat "$state/sessions/s1.tries" 2>/dev/null || true)
+                [ "$gtries" = "$wtries" ] || fail "tries_after wanted '$wtries', got '$gtries'"
+              fi
+              if [ "$(jq -r '.want.session_files_gone // false' <<<"$c")" = true ]; then
+                if compgen -G "$state/sessions/s1.*" > /dev/null; then
+                  fail "session files remain: $(ls "$state/sessions")"
+                fi
+              fi
+              if [ "$(jq -r '.want.agents_called // true' <<<"$c")" = false ] && [ -e "$dir/agents-called" ]; then
+                fail "claude agents was called"
+              fi
+              if [ "$(jq -r '.want.rotated // false' <<<"$c")" = true ]; then
+                [ -f "$state/events.jsonl.1" ] || fail "events.jsonl.1 missing"
+                [ "$(wc -l < "$state/events.jsonl")" -eq 1 ] || fail "events.jsonl wanted 1 line"
+              fi
+
+              echo "wezterm-agent-state-selftest: ok $name"
+              count=$((count + 1))
+              i=$((i + 1))
+            done
+
+            # Zero cases means the fixture stopped being read, not that the hook works.
+            if [ "$count" -eq 0 ]; then
+              echo "wezterm-agent-state-selftest: the fixture yielded no cases"
+              exit 1
+            fi
+            echo "wezterm-agent-state-selftest: $count case(s) asserted"
+            touch "$out"
+          '';
+
           # ~2,700 lines of bash run real work here -- the fleet control plane, two
           # measurement tools whose output is committed, and nine hook scripts that
           # gate every tool call -- and none of it was analysed. The bug this found on

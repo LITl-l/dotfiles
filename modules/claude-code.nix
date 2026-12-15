@@ -18,6 +18,7 @@ in
   home.file.".claude/blocking-wait-nudge.sh".source = mkSymlink "${dotfilesClaudePath}/blocking-wait-nudge.sh";
   home.file.".claude/pipeline-status-guard.sh".source = mkSymlink "${dotfilesClaudePath}/pipeline-status-guard.sh";
   home.file.".claude/full-suite-nudge.sh".source = mkSymlink "${dotfilesClaudePath}/full-suite-nudge.sh";
+  home.file.".claude/wezterm-agent-state.sh".source = mkSymlink "${dotfilesClaudePath}/wezterm-agent-state.sh";
 
   # Meta-agent orchestration: the orchestrator agent definition and the worker spec
   # template it fills in. `--agent meta` constrains the TOP-LEVEL session (verified), so
