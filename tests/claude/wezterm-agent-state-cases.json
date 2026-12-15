@@ -1,0 +1,181 @@
+[
+  {
+    "name": "ups-seq",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "pre": {"kind": "interactive"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;3\u0007"}, "event": {"event": "UserPromptSubmit", "state": "working", "pane_id": null, "session_id": "s1", "cwd": "/home/nixos/proj"}}
+  },
+  {
+    "name": "pretool-dedupe",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "PreToolUse"},
+    "pre": {"kind": "interactive", "state": "working"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;3\u0007"}, "no_events": true}
+  },
+  {
+    "name": "posttool",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "PostToolUse"},
+    "pre": {"kind": "interactive", "state": "waiting"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;3\u0007"}, "event": {"event": "PostToolUse", "state": "working"}}
+  },
+  {
+    "name": "posttool-failure",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "PostToolUseFailure"},
+    "pre": {"kind": "interactive", "state": "waiting"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;3\u0007"}, "event": {"event": "PostToolUseFailure", "state": "working"}}
+  },
+  {
+    "name": "permission-request",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "PermissionRequest"},
+    "pre": {"kind": "interactive", "state": "working"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;2\u0007"}, "event": {"event": "PermissionRequest", "state": "waiting"}}
+  },
+  {
+    "name": "notif-permission_prompt",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "Notification", "notification_type": "permission_prompt"},
+    "pre": {"kind": "interactive", "state": "working"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;2\u0007"}, "event": {"event": "Notification", "state": "waiting"}}
+  },
+  {
+    "name": "notif-elicitation_dialog",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "Notification", "notification_type": "elicitation_dialog"},
+    "pre": {"kind": "interactive", "state": "working"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;2\u0007"}, "event": {"event": "Notification", "state": "waiting"}}
+  },
+  {
+    "name": "notif-idle_prompt",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "Notification", "notification_type": "idle_prompt"},
+    "pre": {"kind": "interactive", "state": "done"},
+    "want": {"stdout": null, "no_events": true}
+  },
+  {
+    "name": "notif-agent_needs_input",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "Notification", "notification_type": "agent_needs_input"},
+    "pre": {"kind": "interactive", "state": "done"},
+    "want": {"stdout": null, "no_events": true}
+  },
+  {
+    "name": "notif-idle_prompt-uncached",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "Notification", "notification_type": "idle_prompt"},
+    "agents_fail": true,
+    "want": {"stdout": null, "no_events": true, "agents_called": false}
+  },
+  {
+    "name": "stop",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "Stop"},
+    "pre": {"kind": "interactive", "state": "working"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;1;100\u0007"}, "event": {"event": "Stop", "state": "done"}}
+  },
+  {
+    "name": "stopfailure",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/pr\u001boj", "hook_event_name": "StopFailure", "error": "rate_limit"},
+    "pre": {"kind": "interactive", "state": "working"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;1;100\u0007"}, "event": {"event": "StopFailure", "state": "done", "error": "rate_limit"}}
+  },
+  {
+    "name": "session-end",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "SessionEnd"},
+    "pre": {"kind": "interactive", "state": "done"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;0\u0007"}, "event": {"event": "SessionEnd", "state": "cleared"}, "session_files_gone": true, "agents_called": false}
+  },
+  {
+    "name": "session-end-uncached",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "SessionEnd"},
+    "agents_fail": true,
+    "want": {"stdout": null, "no_events": true, "agents_called": false}
+  },
+  {
+    "name": "session-end-background",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "SessionEnd"},
+    "pre": {"kind": "background"},
+    "want": {"stdout": null, "no_events": true, "kind_after": "background"}
+  },
+  {
+    "name": "background",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "agents": [{"sessionId": "s0", "kind": "interactive"}, {"sessionId": "s1", "kind": "background"}],
+    "want": {"stdout": null, "no_events": true, "kind_after": "background"}
+  },
+  {
+    "name": "background-cached",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "Stop"},
+    "pre": {"kind": "background"},
+    "agents_fail": true,
+    "want": {"stdout": null, "no_events": true, "agents_called": false}
+  },
+  {
+    "name": "session-start",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "SessionStart"},
+    "agents": [{"sessionId": "s1", "kind": "interactive"}],
+    "want": {"stdout": null, "no_events": true, "kind_after": "interactive"}
+  },
+  {
+    "name": "interactive-first",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "agents": [{"sessionId": "s1", "kind": "interactive"}],
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;3\u0007"}, "kind_after": "interactive", "event": {"state": "working"}}
+  },
+  {
+    "name": "unlisted-first-try",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "SessionStart"},
+    "agents": [],
+    "want": {"stdout": null, "no_events": true, "kind_after": null, "tries_after": "1"}
+  },
+  {
+    "name": "unlisted-third-try",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "pre": {"tries": "2"},
+    "agents": [],
+    "want": {"stdout": null, "kind_after": "unlisted", "event": {"error": "session not listed"}}
+  },
+  {
+    "name": "unlisted-cached",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "pre": {"kind": "unlisted"},
+    "agents_fail": true,
+    "want": {"stdout": null, "no_events": true, "agents_called": false}
+  },
+  {
+    "name": "agents-fail",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "agents_fail": true,
+    "want": {"stdout": {"terminalSequence": "\u001b]9;wezterm-agent-state: claude agents failed\u0007"}, "event": {"error": "hook: claude agents failed"}, "tries_after": "1"}
+  },
+  {
+    "name": "agents-fail-toasted",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "pre": {"errtoast": true, "tries": "1"},
+    "agents_fail": true,
+    "want": {"stdout": null, "event": {"error": "hook: claude agents failed"}, "tries_after": "2"}
+  },
+  {
+    "name": "malformed-stdin",
+    "stdin_raw": "not json",
+    "want": {"stdout": null, "event": {"session_id": null, "error": "hook: "}}
+  },
+  {
+    "name": "state-dir-is-file",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "pre": {"state_dir_is_file": true},
+    "agents": [{"sessionId": "s1", "kind": "interactive"}],
+    "want": {"stdout": {"terminalSequence": "\u001b]9;wezterm-agent-state: cannot write state dir\u0007\u001b]9;4;3\u0007"}}
+  },
+  {
+    "name": "pane-id",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "pre": {"kind": "interactive"},
+    "env": {"WEZTERM_PANE": "7"},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;3\u0007"}, "event": {"pane_id": 7}}
+  },
+  {
+    "name": "rotate",
+    "stdin": {"session_id": "s1", "cwd": "/home/nixos/proj", "hook_event_name": "UserPromptSubmit"},
+    "pre": {"kind": "interactive", "events_bytes": 1048577},
+    "want": {"stdout": {"terminalSequence": "\u001b]9;4;3\u0007"}, "rotated": true}
+  },
+  {
+    "name": "routes",
+    "args": ["--routes"],
+    "stdin_raw": "",
+    "want": {"stdout": {"UserPromptSubmit": "seq", "PreToolUse": "seq", "PostToolUse": "seq", "PostToolUseFailure": "seq", "PermissionRequest": "seq", "Notification": "seq", "Stop": "seq", "StopFailure": "seq", "SessionEnd": "seq"}, "no_events": true}
+  }
+]

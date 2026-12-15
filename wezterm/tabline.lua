@@ -3,6 +3,7 @@
 local wezterm = require 'wezterm'
 local tabline_theme = require 'tabline-theme'
 local sysinfo = require 'sysinfo'
+local agents = require 'agents'
 
 local M = {}
 
@@ -46,6 +47,10 @@ function M.apply(config)
       tabline_b = { 'workspace' },
       tabline_c = { ' ' },
       tab_active = {
+        function(tab)
+          local badge = agents.tab_badge(tab)
+          return badge ~= '' and badge or nil
+        end,
         'index',
         { 'parent', padding = 0 },
         '/',
@@ -54,6 +59,10 @@ function M.apply(config)
         { 'process', padding = { left = 1, right = 0} },
       },
       tab_inactive = {
+        function(tab)
+          local badge = agents.tab_badge(tab)
+          return badge ~= '' and badge or nil
+        end,
         'index',
         { 'process', padding = { left = 0, right = 1 } }
       },
@@ -61,6 +70,10 @@ function M.apply(config)
       -- out to `wmic` on every refresh and disable their own throttle when the
       -- counter comes back empty. See sysinfo.lua for the full story.
       tabline_x = {
+        function(window)
+          local counts = agents.status(window)
+          return counts ~= '' and counts or nil
+        end,
         function()
           return sysinfo.status()
         end,
