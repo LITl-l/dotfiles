@@ -13,11 +13,6 @@
     };
 
     # Fish plugins
-    fish-plugin-z = {
-      url = "github:jethrokuan/z";
-      flake = false;
-    };
-
     fish-plugin-fzf = {
       url = "github:PatrickF1/fzf.fish";
       flake = false;

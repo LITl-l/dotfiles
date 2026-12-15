@@ -96,6 +96,13 @@
       # Yazi keybinding - open with Ctrl+O
       bind \co yazi-cd
 
+      # fzf.fish file search on Ctrl+T (HM's fzf integration is off). --directory
+      # replaces the default ctrl-alt-f slot rather than adding to it, so re-add it.
+      fzf_configure_bindings --directory=ctrl-t
+      for mode in default insert
+        bind --mode $mode ctrl-alt-f _fzf_search_directory
+      end
+
       # Auto gh switch on pwd
       function __gh_auto_switch_on_pwd --on-variable PWD
         __gh_auto_switch
@@ -461,11 +468,6 @@
 
     # Fish plugins
     plugins = [
-      # z directory jumper
-      {
-        name = "z";
-        src = inputs.fish-plugin-z;
-      }
       # fzf integration
       {
         name = "fzf.fish";

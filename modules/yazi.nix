@@ -54,7 +54,8 @@
           { run = "mpv \"$@\""; orphan = true; } # Play media, detach from yazi
         ];
         open = [
-          { run = "xdg-open \"$@\""; desc = "Open"; } # Use system default opener
+          # Windows default app; explorer.exe needs a Windows path, hence wslpath
+          { run = "explorer.exe \"$(wslpath -w \"$1\")\""; desc = "Open"; orphan = true; }
         ];
       };
 

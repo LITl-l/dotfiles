@@ -36,14 +36,9 @@ in
   home.packages = with pkgs; [
     # Modern CLI tools
     eza # Modern ls replacement
-    yazi # Terminal file manager
     fd # Modern find replacement
     ripgrep # Modern grep replacement
     ast-grep # AST-aware structural code search
-    fzf # Fuzzy finder
-    bat # Better cat
-    delta # Better git diff
-    lazygit # Terminal UI for git
     jq # JSON processor
     yq-go # YAML processor
     htop # Process viewer
@@ -54,9 +49,6 @@ in
     unzip # Archive extractor
     gzip # Compression tool
     rsync # File sync
-
-    # Networking
-    wireguard-tools # WireGuard VPN CLI (wg, wg-quick)
 
     # Development tools
     git-lfs # Git Large File Storage
@@ -77,9 +69,6 @@ in
     # Containers
     podman # Daemonless container engine (docker-compatible CLI)
 
-    # Reverse engineering
-    ghidra # NSA reverse engineering suite (Swing GUI; works over WSLg)
-
     # Nix tools
     nixpkgs-fmt # Nix formatter
     nil # Nix LSP
@@ -96,7 +85,8 @@ in
     VISUAL = "nvim";
     PAGER = "less";
     LESS = "-R";
-    BROWSER = "xdg-open";
+    # wslu (wslview) left nixpkgs in 2026-04; Windows interop puts explorer.exe on PATH.
+    BROWSER = "explorer.exe";
 
     # XDG directories
     XDG_CONFIG_HOME = "${config.home.homeDirectory}/.config";
@@ -178,7 +168,8 @@ in
     # FZF fuzzy finder
     fzf = {
       enable = true;
-      enableFishIntegration = true;
+      # fzf.fish owns Ctrl+R / Ctrl+T; HM's integration would bind them too.
+      enableFishIntegration = false;
       defaultCommand = "fd --type f --hidden --exclude .git";
       defaultOptions = [
         "--height 40%"
