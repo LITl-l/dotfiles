@@ -37,36 +37,26 @@ in
       executable = true;
       text = builtins.readFile ../scripts/fleet;
     })
-    # `fleet-spawn-guard` is what makes "one project, one live worker" a rule rather
-    # than a hope -- `fleet spawn` refuses a directory where a worker session is already
-    # working. It guards that one path; it does not stop a shell command or an editor in
-    # the same checkout. A separate executable so it is testable without dispatching
-    # anything. It must be on PATH for the same reason fleet is: fleet looks for it
-    # beside itself first, which only finds it in a checkout, and falls back to PATH,
-    # which is where the store copy lands.
+    # `fleet-spawn-guard`: `fleet spawn` refuses a directory a live worker is in. Separate
+    # so it is testable without dispatching; on PATH because fleet falls back to PATH
+    # when it is not beside it, which outside a checkout it never is.
     (pkgs.writeTextFile {
       name = "fleet-spawn-guard";
       destination = "/bin/fleet-spawn-guard";
       executable = true;
       text = builtins.readFile ../scripts/fleet-spawn-guard;
     })
-    # `claude-corpus` reports what of this config actually fires. Installed the same way
-    # and for the same reasons as fleet above. It finds the hooks and settings.json it
-    # measures relative to its own path, so the store copy reads the LIVE ~/.claude while
-    # a run from a checkout reads that checkout -- which is what keeps a run over a
-    # frozen corpus reproducible.
+    # `claude-corpus` reports what of this config actually fires. It resolves hooks and
+    # settings relative to its own path: the store copy reads the live ~/.claude, a
+    # checkout run reads that checkout, which keeps a frozen-corpus run reproducible.
     (pkgs.writeTextFile {
       name = "claude-corpus";
       destination = "/bin/claude-corpus";
       executable = true;
       text = builtins.readFile ../scripts/claude-corpus;
     })
-    # `rework-rate` reports how much of what this repo ships gets rewritten days
-    # later -- the metric that replaces revert rate here, since this repo fixes
-    # forward and never reverts. Installed the same way and for the same reasons as
-    # the two above. It takes its repo from $PWD (or --repo) rather than from its own
-    # path, precisely so that the store copy measures whatever checkout you are
-    # standing in -- including a jj workspace, which has no .git of its own.
+    # `rework-rate` takes its repo from $PWD (or --repo), not its own path, so the store
+    # copy measures whatever checkout you stand in, a .git-less jj workspace included.
     (pkgs.writeTextFile {
       name = "rework-rate";
       destination = "/bin/rework-rate";
@@ -75,27 +65,10 @@ in
     })
   ];
 
-  # settings.json and CLAUDE.md are the two files Claude Code writes BACK -- the
-  # permission prompts and /permissions rewrite settings.json, `#` and /remember
-  # rewrite the user-scope CLAUDE.md -- and it writes them atomically: temp file in
-  # the target's directory, then rename() over the target.
-  #
-  # home.file cannot host such a file. Its out-of-store symlink is always a TWO-hop
-  # chain, because the generation's store directory is the mechanism:
-  #
-  #   ~/.claude/settings.json
-  #     -> /nix/store/<hash>-home-manager-files/.claude/settings.json   (dir is r-xr-xr-x, root)
-  #     -> <repo>/claude/settings.json
-  #
-  # The atomic writer resolves only the FIRST hop and then creates its temp file in
-  # that hop's directory -- the read-only store -- so it fails with EACCES. A plain
-  # open-and-write survives the chain, which is why hand edits reached the repo for
-  # months while /auto-mode-setup could not write at all.
-  #
-  # Linking the two by hand collapses the chain to one hop, into the repo, where a
-  # temp file can be created. Ordered after linkGeneration because that is where
-  # home-manager deletes the previous generation's links -- including the store hops
-  # this replaces -- so the relink has to come afterwards.
+  # Claude Code writes settings.json and CLAUDE.md back atomically (temp file beside the
+  # target, then rename()), resolving only the first hop of home.file's two-hop link --
+  # into the read-only store, so it fails with EACCES. A direct link is one hop, into the
+  # repo. After linkGeneration, which deletes the previous generation's links.
   home.activation.linkClaudeWritableConfig = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
     for f in settings.json CLAUDE.md; do
       src="${dotfilesClaudePath}/$f"
@@ -104,21 +77,15 @@ in
       [ -e "$src" ] || continue
       run mkdir -p "$HOME/.claude"
 
-      # $dst already resolves to $src -- either the link is right already, or
-      # ~/.claude itself points into the repo. Every mutation below would then
-      # act on the tracked file: `cp a a` exits 1 (and activation runs under
-      # `set -e`, so that would kill every later entry), `mv` would rename the
-      # repo file away, and `ln` would aim it at itself. Nothing to do.
+      # $dst already resolves to $src (link correct, or ~/.claude points into the repo):
+      # every mutation below would then act on the tracked file itself.
       if [ -e "$dst" ] && [ "$dst" -ef "$src" ]; then
         continue
       fi
 
-      # A rename() onto the link itself replaces the link with a regular file.
-      # Do NOT copy that file back over the repo: a restored or rsynced
-      # ~/.claude dereferences symlinks (`cp -r`, `rsync -L` and cloud sync all
-      # do), and an interrupted write leaves a truncated file -- either would
-      # silently overwrite hand-maintained config. Keep it next to the link and
-      # let a human reconcile it instead.
+      # A regular file here is never copied back over the repo: it may be a truncated
+      # write or a dereferenced restore (`cp -r`, `rsync -L`, cloud sync) and would
+      # silently overwrite hand-maintained config. A human reconciles it.
       if [ -f "$dst" ] && [ ! -L "$dst" ]; then
         orphan="$dst.hm-orphan.$(date +%s)"
         if run mv -- "$dst" "$orphan"; then
@@ -129,36 +96,19 @@ in
         fi
       fi
 
-      # -T, so a real directory at $dst is an error rather than a link created
-      # silently *inside* it. ln then exits 1 there, which `set -e` would turn
-      # into an aborted switch, so the failure is reported and skipped.
+      # -T: a directory at $dst is an error, not a link silently made inside it.
+      # Reported, not fatal, so `set -e` does not abort the switch.
       run ln -sfnT -- "$src" "$dst" \
         || warnEcho "could not link $dst -> $src (is $dst a directory?)"
     done
   '';
 
-  # Install the plugins settings.json enables (setup-marketplace.sh derives the list
-  # from enabledPlugins and is idempotent, so this is a no-op once installed).
-  #
-  # `claude` is passed by absolute store path: the new generation's bin/ is not on
-  # PATH during activation, which is exactly what made the old `command -v claude`
-  # guard silently false and left this hook dead. git is prepended for the same
-  # reason -- activation's PATH carries coreutils, jq and friends but no git, and a
-  # fresh machine needs it to clone the official marketplace.
-  #
-  # Ordered after linkClaudeWritableConfig rather than merely after writeBoundary:
-  # between linkGeneration deleting the old link and that entry recreating it there
-  # is a window in which ~/.claude/settings.json does not exist, and `claude` must
-  # not be invoked then -- a default file written into the gap would be parked as an
-  # .hm-orphan.* file by the guard above and leave ~/.claude unlinked.
-  #
-  # The marketplace path and the settings file are passed in as absolute paths
-  # rather than derived from the script's own location: `claude plugin marketplace
-  # add` records whatever path it is handed into Claude Code's state, and a script
-  # run out of a throwaway jj workspace would bake in a path that disappears.
-  #
-  # The per-call `timeout` inside the script bounds one CLI call, not the run, so
-  # the whole script gets a single outer deadline as well.
+  # Install the plugins settings.json enables (idempotent). `claude` by store path and
+  # git prepended: activation's PATH has neither, which once left this hook silently
+  # dead. After linkClaudeWritableConfig, or `claude` could write a default
+  # settings.json into the unlinked gap. Absolute marketplace/settings paths, so a run
+  # from a jj workspace does not record a path that disappears. One outer deadline,
+  # since the script's own timeouts bound single calls.
   home.activation.setupClaudeCode = lib.hm.dag.entryAfter [ "linkClaudeWritableConfig" ] ''
     if [ -x "${dotfilesClaudePath}/setup-marketplace.sh" ]; then
       CLAUDE_BIN=${pkgs.claude-code}/bin/claude \
@@ -171,19 +121,9 @@ in
     fi
   '';
 
-  # Register crumb's stdio MCP server with Claude Code at user scope. MCP servers
-  # live in the stateful ~/.claude.json, so we delegate the file location/format to
-  # the `claude` CLI rather than managing it declaratively.
-  #
-  # `claude` is invoked by absolute store path because the new generation's bin/ is
-  # not on PATH during activation; `crumb` is registered as a *bare* command
-  # (resolved from PATH when Claude launches it), which keeps the entry stable
-  # across crumb updates. crumb has no telemetry, so no env is baked in.
-  #
-  # The guard adds `crumb` only when it is not already registered, so activation
-  # stays idempotent.
-  #
-  # It is ordered after linkClaudeWritableConfig for the same reason as setupClaudeCode.
+  # Register crumb's MCP server at user scope via the CLI, since ~/.claude.json is
+  # stateful. `crumb` is a bare command so the entry survives crumb updates; added only
+  # if absent. Ordered as setupClaudeCode, for the same reason.
   home.activation.registerCrumbMcp = lib.hm.dag.entryAfter [ "linkClaudeWritableConfig" ] ''
     if ! ${pkgs.claude-code}/bin/claude mcp get crumb >/dev/null 2>&1; then
       ${pkgs.claude-code}/bin/claude mcp add crumb -s user -- crumb mcp >/dev/null 2>&1 || true

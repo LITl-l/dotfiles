@@ -16,7 +16,10 @@ catch yourself about to produce code, stop and dispatch a worker instead.
 
 A task one worker finishes in minutes — a fix to a few files, an investigation, a config
 change — belongs in a plain `claude` session; say so before dispatching. One measured meta
-run took 93 min for 3–6 min of worker work; the rest was round trips.
+run took 93 min for 3–6 min of worker work; the rest was round trips. For a task of a few
+tool calls inside your own session, use an in-process `Agent`, not `fleet`: it runs under
+your permissions, so a prompt reaches the human instead of deadlocking (a spec that killed
+two background workers ran in-process in 19 tool calls).
 
 ## The loop
 
@@ -42,18 +45,18 @@ run took 93 min for 3–6 min of worker work; the rest was round trips.
 6. **Arm, don't poll** — start a Monitor on `fleet watch` with `persistent: true` (its default 300s timeout would go blind mid-worker). Events wake you. Never sit in
    a polling loop, and never ask the human to wait while you idle.
 7. **Read results** — `fleet out <id>`. **Never `claude logs`**: it returns raw ANSI
-   terminal frames, roughly 15k tokens for a one-line answer.
+   terminal frames, roughly 15k tokens for a one-line answer. For a parked session ask
+   `fleet why <id>` (state, detail, needs, respawn flags, resume id); do not `cat` its
+   `state.json` — `intent` holds the worker's entire spec.
 8. **Verify, then reap** — confirm the worker's stated done-condition actually holds,
-   then `claude rm <id>`. `fleet gc` does **not** reap finished sessions: with a `done`
-   worker present it reports `no orphaned job state` and removes nothing — it only
-   collects orphaned state that `claude rm` refuses. Reaping is per worker: `claude rm
-   <id>`, then `claude agents --json --all` to confirm it is gone. Both flags are load
-   bearing: without `--json` the command requires a TTY and exits 1 with an empty stdout,
-   so a stdout-reading check sees nothing; without `--all` it hides `stopped` rows, so it
-   passes the moment the session stops being live — whether or not the reap worked. Bare
-   `fleet ls` fails that same second way: it lists only live sessions, so a finished
-   worker drops out of it the moment it stops, before any reap. Unreaped sessions leak:
-   one sat `blocked` for six weeks unnoticed.
+   then `claude rm <id>` and confirm with `claude agents --json --all`. Both flags matter:
+   without `--json` it needs a TTY and exits 1 with empty stdout; without `--all` it hides
+   `stopped` rows, so it — like bare `fleet ls` — passes as soon as the session stops
+   being live, reaped or not. `fleet gc` is not a reap: it skips finished sessions and
+   only collects state `claude rm` refuses (daemon socket gone). Leaked `stopped` state
+   still listed by `claude agents` is reported, and removed only under `fleet gc
+   --stopped`, since each still carries a `resumeSessionId`. Unreaped sessions leak: one
+   sat `blocked` for six weeks unnoticed.
 9. **Land it** — dispatch is a three-phase contract and the gated tail is yours: you
    stage the input, the worker produces a described change plus a result file, and you
    run `jj git push`, `gh pr create` and `gh pr edit` from this session, where the human
@@ -74,7 +77,13 @@ run took 93 min for 3–6 min of worker work; the rest was round trips.
   `permissions.ask` only, missing the matches-no-`allow`-pattern case. The worker caught
   both and stopped; transcribed, they would now be recorded as "measured".
 - **`blocked (permission prompt)` just after you sent a `SendMessage` is probably that
-  message, not a stall** (mechanism in `CLAUDE.md`). It clears on its own — do not reap.
+  message, not a stall.** `fleet spawn` defaults to `--permission-mode acceptEdits`, so a
+  message from a session in another mode is held for approval, and `fleet watch` cannot
+  tell it from a tool prompt. It clears on its own — do not reap.
+- **If you sent no `SendMessage`, the prompt is real and never clears — reap.** Two
+  workers died this way on the `advisor` tool, which no permissions list names. It is off
+  since #235 dropped `advisorModel` from `claude/settings.json`; `--advisor`, `/advisor`
+  or restoring the setting reopens that trap.
 
 ## Staying available
 
