@@ -94,22 +94,6 @@
         "type": "github"
       }
     },
-    "fish-plugin-z": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1776339590,
-        "narHash": "sha256-4+58sbZf852HImPqWmlJUtuZI0464nx+SyvZbrtsG+E=",
-        "owner": "jethrokuan",
-        "repo": "z",
-        "rev": "26a50962bc68f5cb60fc488ee008b3d4d5be75f4",
-        "type": "github"
-      },
-      "original": {
-        "owner": "jethrokuan",
-        "repo": "z",
-        "type": "github"
-      }
-    },
     "flake-parts": {
       "inputs": {
         "nixpkgs-lib": "nixpkgs-lib"
@@ -320,7 +304,6 @@
       "inputs": {
         "claude-code": "claude-code",
         "fish-plugin-fzf": "fish-plugin-fzf",
-        "fish-plugin-z": "fish-plugin-z",
         "home-manager": "home-manager",
         "nixpkgs": "nixpkgs_2",
         "pi": "pi",
