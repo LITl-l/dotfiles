@@ -61,8 +61,8 @@ ev() {
       state: (if $st == "null" then null else $st end)}' >> "$f"
 }
 
-# run [args...]: run the CLI with only the seams set; sets rc.
-run() {
+# invoke <cmd...>: run a command with only the seams in its environment; sets rc.
+invoke() {
   rc=0
   env -i PATH="$PATH" HOME="$D/home" \
     WEZTERM_AGENTS_STATE_DIR="$D/state" \
@@ -70,12 +70,26 @@ run() {
     WEZTERM_AGENTS_WEZTERM="$D/bin/wezterm" \
     WEZTERM_AGENTS_SETTLE="$SETTLE" \
     WEZTERM_AGENTS_POLL="$POLL" \
-    bash "$script" "$@" > "$D/stdout" 2> "$D/stderr" < "${STDIN:-/dev/null}" || rc=$?
+    "$@" > "$D/stdout" 2> "$D/stderr" < "${STDIN:-/dev/null}" || rc=$?
+}
+
+# run [args...]: run the CLI; sets rc.
+run() {
+  invoke bash "$script" "$@"
 }
 
 # run_bg [args...]: run in the background; collect with collect_bg.
 run_bg() {
   ( run "$@"; echo "$rc" > "$D/rc" ) &
+  bg_pid=$!
+}
+
+# run_watch <secs> [args...]: run in the background under `timeout`, as a watcher
+# only ends on a signal.
+run_watch() {
+  local secs=$1
+  shift
+  ( invoke timeout "$secs" bash "$script" "$@"; echo "$rc" > "$D/rc" ) &
   bg_pid=$!
 }
 
@@ -224,6 +238,164 @@ ok
 setup usage
 run bogus
 want_rc 64
+ok
+
+# ---------------------------------------------------------------- wait
+#
+# Every wait carries a --timeout, so a regression fails the case instead of hanging
+# the check.
+SETTLE=1
+POLL=0.2
+S1_AGENT='[{"kind":"interactive","sessionId":"s1","status":"idle"}]'
+
+setup wait-settled-done
+ev 10 s1 'done'
+echo "$S1_AGENT" > "$D/agents.json"
+run wait --timeout 5 s1
+want_rc 0
+ok
+
+# t0 is taken before the event is written, so the done certainly happened after it:
+# returning less than SETTLE after t0 would mean the window was cut short.
+setup wait-unsettled-then-done
+echo "$S1_AGENT" > "$D/agents.json"
+t0=$EPOCHREALTIME
+ev 5 s1 working
+ev 0 s1 'done'
+run wait --timeout 5 s1
+want_rc 0
+[ "$(elapsed_us "$t0")" -ge 1000000 ] || fail "returned after $(elapsed_us "$t0") us, before the settle window"
+ok
+
+setup wait-stop-then-work
+echo "$S1_AGENT" > "$D/agents.json"
+ev 0 s1 'done'
+run_bg wait --timeout 3 s1
+sleep 0.4
+ev 0 s1 working
+collect_bg
+want_rc 124
+ok
+
+setup wait-cleared
+echo "$S1_AGENT" > "$D/agents.json"
+ev 10 s1 working
+ev 5 s1 cleared
+run wait --timeout 5 s1
+want_rc 0
+ok
+
+setup wait-pane
+echo "$S1_AGENT" > "$D/agents.json"
+echo '[{"pane_id":7,"title":"t"}]' > "$D/list.json"
+ev 10 s1 'done' 7
+run wait --timeout 5 7
+want_rc 0
+ok
+
+setup wait-pane-gone
+echo "$S1_AGENT" > "$D/agents.json"
+ev 5 s1 working 7
+run wait --timeout 5 7
+want_rc 0
+ok
+
+setup wait-pane-before-first-event
+echo '[{"pane_id":7,"title":"t"}]' > "$D/list.json"
+run wait --timeout 1 7
+want_rc 124
+ok
+
+setup wait-session-gone
+ev 5 s1 working
+run wait --timeout 5 s1
+want_rc 0
+ok
+
+setup wait-agents-fail-not-gone
+ev 5 s1 working
+touch "$D/agents.fail"
+run wait --timeout 1 s1
+want_rc 124
+ok
+
+setup wait-bg-done
+echo '[{"kind":"background","id":"b1","sessionId":"b1","state":"stopped"}]' > "$D/agents.json"
+run wait --timeout 5 b1
+want_rc 0
+ok
+
+setup wait-bg-working
+echo '[{"kind":"background","id":"b1","sessionId":"b1","state":"working","status":"busy"}]' > "$D/agents.json"
+run wait --timeout 1 b1
+want_rc 124
+ok
+
+setup wait-new-ignores-old-done
+echo "$S1_AGENT" > "$D/agents.json"
+ev 10 s1 'done'
+run wait --new --timeout 1 s1
+want_rc 124
+ok
+
+setup wait-ambiguous
+echo '[{"kind":"background","sessionId":"abcd1111-0000-0000-0000-000000000000","state":"working"},
+       {"kind":"background","sessionId":"abcd2222-0000-0000-0000-000000000000","state":"working"}]' > "$D/agents.json"
+t0=$EPOCHREALTIME
+run wait --timeout 5 abcd
+want_rc 2
+[ "$(elapsed_us "$t0")" -lt 1000000 ] || fail "took $(elapsed_us "$t0") us to refuse"
+want_stderr 'ambiguous target'
+ok
+
+setup wait-unknown
+run wait --timeout 5 zzz
+want_rc 2
+ok
+
+setup wait-bad-timeout
+run wait --timeout soon s1
+want_rc 64
+ok
+
+# ---------------------------------------------------------------- watch
+
+# want_lines <jq-filter>: the stdout, slurped as a stream of JSON lines, satisfies it.
+want_lines() {
+  jq -e -s "$1" "$D/stdout" > /dev/null 2>&1 || fail "stdout fails $1: $(cat -v "$D/stdout")"
+}
+
+setup watch-filter
+touch "$D/state/events.jsonl"
+ev 0 s0 'done'
+run_watch 4 watch --state 'done'
+sleep 1.5
+ev 0 s1 working
+ev 0 s1 'done'
+ev 0 s2 'done'
+collect_bg
+want_lines 'map(.session_id) == ["s1", "s2"]'
+ok
+
+# The event file does not exist yet: watch must create the directory and pick the
+# file up when the hook first writes it.
+setup watch-session-prefix
+run_watch 4 watch --session s1
+sleep 1.5
+ev 0 s1x working
+ev 0 s2 working
+collect_bg
+want_lines 'map(.session_id) == ["s1x"]'
+ok
+
+setup watch-garbage-line
+touch "$D/state/events.jsonl"
+run_watch 4 watch
+sleep 1.5
+printf '{"ts":"2026\n' >> "$D/state/events.jsonl"
+ev 0 s1 waiting
+collect_bg
+want_lines 'map(.session_id) == ["s1"]'
 ok
 
 # ---------------------------------------------------------------- end

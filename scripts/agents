@@ -24,6 +24,7 @@ CLAUDE_BIN=${WEZTERM_AGENTS_CLAUDE:-claude}
 WEZTERM_BIN=${WEZTERM_AGENTS_WEZTERM:-wezterm}
 # Matches SETTLE_SECONDS in wezterm/agent_state.lua.
 SETTLE=${WEZTERM_AGENTS_SETTLE:-4}
+POLL=${WEZTERM_AGENTS_POLL:-1}
 EVENTS=$STATE_DIR/events.jsonl
 
 die() { printf 'agents: %s\n' "$*" >&2; exit 1; }
@@ -167,17 +168,150 @@ cmd_ls() {
       ((.cwd // "-") | sub(".*/(?=.)"; "")) ] | @tsv' <<<"$rows")
 }
 
+cmd_watch() {
+  local session='' state=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --session) [ $# -ge 2 ] || usage_error "watch: --session needs a value"; session=$2; shift 2 ;;
+      --state) [ $# -ge 2 ] || usage_error "watch: --state needs a value"; state=$2; shift 2 ;;
+      *) usage_error "watch: unknown argument: $1" ;;
+    esac
+  done
+  mkdir -p "$STATE_DIR" || die "cannot create $STATE_DIR"
+
+  # tail and jq run as children rather than as a pipeline so the trap can name them:
+  # a signal to this shell alone (timeout, a parent's kill) would otherwise leave
+  # both running, holding the caller's stdout open.
+  exec 3< <(exec tail -n 0 -F -- "$EVENTS" 2> /dev/null)
+  tail_pid=$!
+  jq --unbuffered -cR --arg s "$session" --arg x "$state" '
+    fromjson? // empty | objects
+    | select($s == "" or ((.session_id // "") | tostring | startswith($s)))
+    | select($x == "" or .state == $x)' <&3 &
+  jq_pid=$!
+  exec 3<&-
+  trap 'kill "$tail_pid" "$jq_pid" 2> /dev/null; exit 143' TERM INT HUP
+  wait "$jq_pid"
+}
+
+cmd_wait() {
+  local new=false timeout_s='' target=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --new) new=true; shift ;;
+      --timeout) [ $# -ge 2 ] || usage_error "wait: --timeout needs a value"; timeout_s=$2; shift 2 ;;
+      -*) usage_error "wait: unknown option: $1" ;;
+      *) [ -z "$target" ] || usage_error "wait: one target only"; target=$1; shift ;;
+    esac
+  done
+  [ -n "$target" ] || usage_error "wait: missing target"
+  case "$timeout_s" in
+    '') ;;
+    *[!0-9]*) usage_error "wait: --timeout takes whole seconds" ;;
+  esac
+
+  local start=$EPOCHREALTIME
+  local start_us=${start/./} deadline_us=0
+  [ -n "$timeout_s" ] && deadline_us=$((start_us + timeout_s * 1000000))
+
+  local agents panes pane=null sid=''
+  agents=$(agents_json) || agents=null
+  if [[ $target =~ ^[0-9]+$ ]]; then
+    pane=$target
+    # The session is looked up again on every poll, so a pane spawned a moment ago
+    # (no event yet) is waited on; only a pane neither source knows is refused. A
+    # failed `wezterm cli list` is not evidence the pane is absent.
+    if ! jq -e -n --argjson p "$pane" --slurpfile ev <(read_events) \
+        'any($ev[]; .pane_id == $p)' > /dev/null; then
+      if panes=$(panes_json) && ! jq -e --argjson p "$pane" 'any(.[]; .pane_id == $p)' \
+          > /dev/null <<<"$panes"; then
+        echo "agents: no such pane: $pane" >&2
+        exit 2
+      fi
+    fi
+  else
+    local matches=()
+    mapfile -t matches < <(jq -n -r --arg t "$target" \
+      --slurpfile ev <(read_events) --slurpfile ag <(printf '%s\n' "$agents") '
+      ([$ev[].session_id | strings] + [($ag[0] // [])[] | objects | .sessionId | strings])
+      | unique
+      | if any(.[]; . == $t) then [$t] else map(select(startswith($t))) end
+      | .[]')
+    if [ "${#matches[@]}" -gt 1 ]; then
+      echo "agents: ambiguous target: $target matches ${#matches[@]} sessions" >&2
+      exit 2
+    fi
+    if [ "${#matches[@]}" -eq 0 ]; then
+      # Without the inventory a fleet session is invisible, so "no match" proves nothing.
+      [ "$agents" != null ] || die "claude agents failed; cannot resolve $target"
+      echo "agents: no session matches: $target" >&2
+      exit 2
+    fi
+    sid=${matches[0]}
+  fi
+
+  local verdict
+  while :; do
+    panes=null
+    if [ "$pane" != null ]; then panes=$(panes_json) || panes=null; fi
+    verdict=$(jq -n -r --argjson now "$EPOCHREALTIME" --argjson settle "$SETTLE" \
+      --argjson start "${start%.*}" --argjson new "$new" \
+      --arg sid "$sid" --argjson pane "$pane" \
+      --slurpfile ev <(read_events) \
+      --slurpfile ag <(printf '%s\n' "$agents") \
+      --slurpfile pn <(printf '%s\n' "$panes") \
+      "$JQ_DEFS"'
+      ($ev | summarize) as $sum
+      | $ag[0] as $agents | $pn[0] as $panes
+      | (if $sid != "" then $sid
+         else [$ev[] | select(.pane_id == $pane) | .session_id | strings] | last end) as $s
+      | (if $s == null then null else $sum[$s] end) as $e
+      | (if $agents == null or $s == null then null
+         else [$agents[] | objects | select(.sessionId == $s)] | first end) as $a
+      | if $e != null and $e.latest == "done" and ($e | age($now)) != null
+           and ($e | age($now)) >= $settle and (($new | not) or $e.ts >= $start)
+        then "done"
+        elif $e != null and $e.latest == "cleared" then "done"
+        elif $pane != null and $panes != null and (any($panes[]; .pane_id == $pane) | not)
+        then "gone"
+        # Only a successful inventory can say a session is gone; a failed one says nothing.
+        elif $agents != null and $s != null and $a == null then "gone"
+        elif ($e == null or $e.latest == null) and $a != null and $a.kind == "background"
+             and ($a.state | bg_state) == "done"
+        then "done"
+        else "pending" end
+    ') || die "could not read session state"
+    case "$verdict" in
+      done|gone) exit 0 ;;
+    esac
+    if [ -n "$timeout_s" ] && [ "${EPOCHREALTIME/./}" -ge "$deadline_us" ]; then
+      exit 124
+    fi
+    sleep "$POLL"
+    agents=$(agents_json) || agents=null
+  done
+}
+
 usage() {
   cat <<'USAGE'
 agents — Claude Code agents across wezterm panes and the fleet
 
   agents ls [--json]             every session: hook events joined with `claude agents`
                                  and wezterm panes (state settles like the tab badge)
+  agents watch [--session S] [--state X]
+                                 stream new hook events as JSON lines (S is a prefix)
+  agents wait [--new] [--timeout SEC] <pane-id|session-id-prefix>
+                                 block until the agent's done has settled, it is
+                                 cleared, or it is gone; --new ignores a done from
+                                 before the wait began. Exit 2: unknown or ambiguous
+                                 target, 124: timed out
 USAGE
 }
 
 case "${1:-}" in
   ls) shift; cmd_ls "$@" ;;
+  watch) shift; cmd_watch "$@" ;;
+  wait) shift; cmd_wait "$@" ;;
   ""|-h|--help|help) usage ;;
   *) usage >&2; exit 64 ;;
 esac
