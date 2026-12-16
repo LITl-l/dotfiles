@@ -477,6 +477,20 @@ want_rc 0
 want_argv 1 cli spawn -- bash -l
 ok
 
+# A Claude Code session spawning a pane must not hand its own session identity on:
+# the new claude would run as its child, unlisted and unsaved.
+setup spawn-strips-claude-env
+invoke env CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s9 KEEP_ME=1 bash "$script" spawn -- claude
+want_rc 0
+want_argv 1 cli spawn -- env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -- claude
+ok
+
+setup spawn-default-strips-claude-env
+invoke env CLAUDE_PID=42 bash "$script" spawn
+want_rc 0
+want_argv 1 cli spawn -- env -u CLAUDE_PID -- claude
+ok
+
 # ---------------------------------------------------------------- end
 
 # Zero cases means the harness stopped running them, not that the CLI works.

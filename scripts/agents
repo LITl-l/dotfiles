@@ -357,7 +357,18 @@ cmd_spawn() {
       *) usage_error "spawn: unknown argument: $1 (put the program after --)" ;;
     esac
   done
+  # Never falls through to wezterm's default program: with no PROG the pane runs
+  # claude, so the strip below covers both cases without guessing at a login shell.
   [ $# -gt 0 ] || set -- claude
+  # `wezterm cli spawn` hands the caller's environment to the pane, so a spawn from
+  # inside a Claude Code session would start claude as that session's child: no
+  # transcript, not listed by `claude agents`, never seen done by `agents wait`.
+  # Stripped by prefix, not by a list, because each Claude Code release adds names.
+  local v unset=()
+  for v in $(compgen -e); do
+    [[ $v == CLAUDE* ]] && unset+=(-u "$v")
+  done
+  [ ${#unset[@]} -eq 0 ] || set -- env "${unset[@]}" -- "$@"
   "$WEZTERM_BIN" "${args[@]}" -- "$@"
 }
 
