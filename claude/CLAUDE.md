@@ -80,7 +80,6 @@ comment=why-not (+why; not how — the line shows it) · api docs=what+when ·
 readme=what+how-to-start · user guide=how+what-for · design doc=why+what-if ·
 runbook=when+how · memo=what-next
 
-- **PR / commit title**: gitmoji + conventional commit with **mandatory scope** —
-  `:emoji: type(scope): description`. e.g. `:sparkles: feat(auth): add login`,
-  `:bug: fix(api): timeout error`.
+- **PR / commit title**: conventional commit with **mandatory scope**, no emoji —
+  `type(scope): description`. e.g. `feat(auth): add login`, `fix(api): timeout error`.
 - Always end files with a trailing newline.
