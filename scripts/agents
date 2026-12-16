@@ -42,9 +42,10 @@ read_events() {
   done
 }
 
+# agents_json [--all]: without --all, stopped background sessions are left out.
 agents_json() {
   local out
-  out=$(timeout 3 "$CLAUDE_BIN" agents --json 2> /dev/null) || return 1
+  out=$(timeout 3 "$CLAUDE_BIN" agents --json "$@" 2> /dev/null) || return 1
   jq -e 'type == "array"' > /dev/null 2>&1 <<<"$out" || return 1
   printf '%s\n' "$out"
 }
@@ -214,8 +215,10 @@ cmd_wait() {
   local start_us=${start/./} deadline_us=0
   [ -n "$timeout_s" ] && deadline_us=$((start_us + timeout_s * 1000000))
 
+  # --all: a worker that finished before (or while) we wait is `stopped`, and only
+  # --all lists it; without it, the same worker would be "unknown" or "gone".
   local agents panes pane=null sid=''
-  agents=$(agents_json) || agents=null
+  agents=$(agents_json --all) || agents=null
   if [[ $target =~ ^[0-9]+$ ]]; then
     pane=$target
     # The session is looked up again on every poll, so a pane spawned a moment ago
@@ -263,8 +266,13 @@ cmd_wait() {
       "$JQ_DEFS"'
       ($ev | summarize) as $sum
       | $ag[0] as $agents | $pn[0] as $panes
+      # Pane ids are reused (a mux restart numbers from 0 again; a pane can run
+      # claude twice), so under --new an older session on the pane is not the target.
       | (if $sid != "" then $sid
-         else [$ev[] | select(.pane_id == $pane) | .session_id | strings] | last end) as $s
+         else [$ev[] | select(.pane_id == $pane)
+                     | select(($new | not)
+                              or ((.ts | if type == "string" then epoch else null end) // 0) >= $start)
+                     | .session_id | strings] | last end) as $s
       | (if $s == null then null else $sum[$s] end) as $e
       | (if $agents == null or $s == null then null
          else [$agents[] | objects | select(.sessionId == $s)] | first end) as $a
@@ -275,7 +283,8 @@ cmd_wait() {
         elif $pane != null and $panes != null and (any($panes[]; .pane_id == $pane) | not)
         then "gone"
         # Only a successful inventory can say a session is gone; a failed one says nothing.
-        elif $agents != null and $s != null and $a == null then "gone"
+        # A pane target ends with its pane, not with whichever session last used it.
+        elif $sid != "" and $agents != null and $a == null then "gone"
         elif ($e == null or $e.latest == null) and $a != null and $a.kind == "background"
              and ($a.state | bg_state) == "done"
         then "done"
@@ -288,7 +297,7 @@ cmd_wait() {
       exit 124
     fi
     sleep "$POLL"
-    agents=$(agents_json) || agents=null
+    agents=$(agents_json --all) || agents=null
   done
 }
 
@@ -357,7 +366,8 @@ usage() {
 agents — Claude Code agents across wezterm panes and the fleet
 
   agents ls [--json]             every session: hook events joined with `claude agents`
-                                 and wezterm panes (state settles like the tab badge)
+                                 and wezterm panes (state settles like the tab badge);
+                                 stopped fleet workers are not listed
   agents watch [--session S] [--state X]
                                  stream new hook events as JSON lines (S is a prefix)
   agents wait [--new] [--timeout SEC] <pane-id|session-id-prefix>

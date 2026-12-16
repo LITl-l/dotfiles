@@ -38,7 +38,8 @@ setup() {
 #!$BASH_BIN
 [ "\${1:-} \${2:-}" = "agents --json" ] || exit 1
 [ -e "$D/agents.fail" ] && exit 1
-cat "$D/agents.json"
+# Like the real CLI: a stopped background session is listed only with --all.
+if [ "\${3:-}" = --all ]; then cat "$D/agents.json"; else jq 'map(select(.state != "stopped"))' "$D/agents.json"; fi
 EOF
   cat > "$D/bin/wezterm" <<EOF
 #!$BASH_BIN
@@ -267,13 +268,18 @@ want_rc 0
 [ "$(elapsed_us "$t0")" -ge 1000000 ] || fail "returned after $(elapsed_us "$t0") us, before the settle window"
 ok
 
+# SETTLE=2 leaves about 1.6 s between writing the working line and the done
+# settling, so a slow builder does not turn this into a pass-by-accident 0; the
+# timeout still lies past the moment the done would settle if work never resumed.
 setup wait-stop-then-work
 echo "$S1_AGENT" > "$D/agents.json"
 ev 0 s1 'done'
-run_bg wait --timeout 3 s1
+SETTLE=2
+run_bg wait --timeout 4 s1
 sleep 0.4
 ev 0 s1 working
 collect_bg
+SETTLE=1
 want_rc 124
 ok
 
@@ -298,6 +304,24 @@ echo "$S1_AGENT" > "$D/agents.json"
 ev 5 s1 working 7
 run wait --timeout 5 7
 want_rc 0
+ok
+
+# Pane ids are reused (a mux restart starts again at 0, a pane runs claude twice),
+# so an older session's cleared on the same pane must not end a --new wait.
+setup wait-new-pane-ignores-old-session
+echo '[{"pane_id":3,"title":"t"}]' > "$D/list.json"
+ev 20 old working 3
+ev 10 old cleared 3
+run wait --new --timeout 1 3
+want_rc 124
+ok
+
+# A gone old session on a reused pane is not the pane's agent ending either.
+setup wait-pane-old-session-not-in-agents
+echo '[{"pane_id":3,"title":"t"}]' > "$D/list.json"
+ev 10 old 'done' 3
+run wait --new --timeout 1 3
+want_rc 124
 ok
 
 setup wait-pane-before-first-event
