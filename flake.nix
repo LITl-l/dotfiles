@@ -737,6 +737,22 @@
             touch "$out"
           '';
 
+          # `agents` joins the hook's event file with `claude agents` and the wezterm
+          # mux, none of which a sandbox has; the harness stubs the last two, so each
+          # failure mode the CLI promises to survive is reproduced here, not live.
+          agents-cli-selftest = pkgs.runCommand "agents-cli-selftest"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.bash pkgs.jq pkgs.coreutils ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+
+            bash tests/scripts/agents_test.sh "$PWD/scripts/agents"
+            touch "$out"
+          '';
+
           # ~2,700 lines of bash run real work here -- the fleet control plane, two
           # measurement tools whose output is committed, and nine hook scripts that
           # gate every tool call -- and none of it was analysed. The bug this found on

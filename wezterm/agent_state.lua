@@ -87,8 +87,31 @@ function M.sort_entries(entries)
     if a.state ~= b.state then
       return RANK[a.state] > RANK[b.state]
     end
-    return a.pane_id < b.pane_id
+    -- A pane is one keypress from being looked at; a fleet session needs an attach.
+    if (a.pane_id ~= nil) ~= (b.pane_id ~= nil) then
+      return a.pane_id ~= nil
+    end
+    if a.pane_id ~= nil then
+      return a.pane_id < b.pane_id
+    end
+    return (a.session_id or '') < (b.session_id or '')
   end)
+  return out
+end
+
+-- Picker entries for fleet workers, from `agents ls --json`. Interactive rows are
+-- dropped: their panes are already listed with a fresher, locally settled state.
+function M.fleet_entries(rows)
+  local out = {}
+  for _, r in ipairs(rows or {}) do
+    if r.kind == 'background' and RANK[r.state] and type(r.session_id) == 'string' then
+      out[#out + 1] = {
+        session_id = r.session_id,
+        state = r.state,
+        label = '[' .. r.state .. '] fleet: ' .. (r.name or r.session_id:sub(1, 8)) .. '  ' .. (r.cwd or ''),
+      }
+    end
+  end
   return out
 end
 

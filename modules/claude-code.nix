@@ -46,6 +46,13 @@ in
       executable = true;
       text = builtins.readFile ../scripts/fleet-spawn-guard;
     })
+    # `agents`: in the store, because the Windows GUI picker calls it by absolute path.
+    (pkgs.writeTextFile {
+      name = "agents";
+      destination = "/bin/agents";
+      executable = true;
+      text = builtins.readFile ../scripts/agents;
+    })
     # `claude-corpus` reports what of this config actually fires. It resolves hooks and
     # settings relative to its own path: the store copy reads the live ~/.claude, a
     # checkout run reads that checkout, which keeps a frozen-corpus run reproducible.

@@ -1,0 +1,396 @@
+#!/usr/bin/env bash
+# agents — see and drive Claude Code agents from a script or the wezterm picker.
+#
+# Three sources are joined on session id, because none of them is complete alone:
+#   - the event file claude/wezterm-agent-state.sh appends to: state transitions with
+#     timestamps and pane ids, but for interactive sessions only;
+#   - `claude agents --json`: every live session, background ones included, but with
+#     no pane and no history (so no settle window);
+#   - `wezterm cli list`: pane titles and whether a pane still exists.
+#
+# Exit codes: 0 ok, 1 a dependency is missing or failed, 2 the target is unknown or
+# ambiguous, 64 usage error, 124 timed out.
+set -o nounset
+set -o pipefail
+
+# Appended, not prepended: the Windows GUI runs this through `wsl.exe -- <path>` with
+# an empty PATH, while a caller's (or a test's) PATH must keep precedence.
+HOME=${HOME:-/home/${USER:-nixos}}
+PATH="${PATH:+$PATH:}$HOME/.nix-profile/bin:/etc/profiles/per-user/${USER:-nixos}/bin:/run/current-system/sw/bin"
+
+# Test seams; the first two share their names with the hook.
+STATE_DIR=${WEZTERM_AGENTS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wezterm-agents}
+CLAUDE_BIN=${WEZTERM_AGENTS_CLAUDE:-claude}
+WEZTERM_BIN=${WEZTERM_AGENTS_WEZTERM:-wezterm}
+# Matches SETTLE_SECONDS in wezterm/agent_state.lua.
+SETTLE=${WEZTERM_AGENTS_SETTLE:-4}
+POLL=${WEZTERM_AGENTS_POLL:-1}
+EVENTS=$STATE_DIR/events.jsonl
+
+die() { printf 'agents: %s\n' "$*" >&2; exit 1; }
+usage_error() { printf 'agents: %s\n' "$*" >&2; usage >&2; exit 64; }
+command -v jq > /dev/null 2>&1 || die "missing dependency: jq"
+
+# The rotated file first, so the output is in write order: a session whose last line
+# was rotated out is still found. A line the hook cut short, a blank line or a
+# non-object is dropped rather than failing the whole read.
+read_events() {
+  local f
+  for f in "$EVENTS.1" "$EVENTS"; do
+    [ -r "$f" ] || continue
+    jq -cR 'fromjson? // empty | objects' "$f"
+  done
+}
+
+# agents_json [--all]: without --all, stopped background sessions are left out.
+agents_json() {
+  local out
+  out=$(timeout 3 "$CLAUDE_BIN" agents --json "$@" 2> /dev/null) || return 1
+  jq -e 'type == "array"' > /dev/null 2>&1 <<<"$out" || return 1
+  printf '%s\n' "$out"
+}
+
+panes_json() {
+  local out
+  out=$(timeout 3 "$WEZTERM_BIN" cli list --format json 2> /dev/null) || return 1
+  jq -e 'type == "array"' > /dev/null 2>&1 <<<"$out" || return 1
+  printf '%s\n' "$out"
+}
+
+# Shared by ls and wait. Every jq program below starts with these definitions.
+#
+# The hook writes whole seconds, so an event stamped ts happened somewhere in
+# [ts, ts+1). Its age is taken from ts+1: a done is called settled only once the
+# settle window has certainly passed, never up to a second early.
+# The $names in it are jq variables, hence the single quotes.
+# shellcheck disable=SC2016
+JQ_DEFS='
+def bg_state:
+  if . == "working" or . == "running" or . == "busy" then "working"
+  elif . == "blocked" or . == "waiting" or . == "needs_input" then "waiting"
+  elif . == "done" or . == "stopped" or . == "completed" or . == "idle" then "done"
+  else . end;
+def int_status:
+  if . == "busy" then "working" elif . == "idle" then "done" else . end;
+def epoch: try fromdateiso8601 catch null;
+# events -> {session_id: {latest, ts, prev, pane_id, cwd}}; group_by is stable, so
+# each group keeps write order.
+def summarize:
+  map(select((.session_id | type) == "string"))
+  | group_by(.session_id)
+  | map(. as $rows
+      | ($rows | map(select(.state != null))) as $st
+      | { key: $rows[0].session_id,
+          value: {
+            latest: ($st | last | .state?),
+            ts: ($st | last | .ts? | if type == "string" then epoch else null end),
+            prev: (if ($st | length) > 1 then $st[-2].state else null end),
+            pane_id: ([$rows[].pane_id | select(. != null)] | last),
+            cwd: ([$rows[].cwd | select(. != null)] | last) } })
+  | from_entries;
+def age($now): if .ts == null then null else $now - (.ts + 1) end;
+# The Lua settle rule: a done younger than the window shows the state before it.
+def ev_state($now; $settle):
+  if .latest == "done" and .prev != null and .prev != "cleared"
+     and age($now) != null and age($now) < $settle
+  then .prev else .latest end;
+def agent_state:
+  if .kind == "background" then .state | bg_state else .status | int_status end;
+'
+
+cmd_ls() {
+  local json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      *) usage_error "ls: unknown argument: $1" ;;
+    esac
+  done
+
+  local agents panes
+  if ! agents=$(agents_json); then
+    agents=null
+    echo 'agents: claude agents failed; showing event-file sessions only' >&2
+  fi
+  if ! panes=$(panes_json); then
+    panes=null
+    echo 'agents: wezterm cli list failed; pane titles unavailable' >&2
+  fi
+
+  local rows
+  rows=$(jq -n --argjson now "${EPOCHREALTIME:-$(date +%s)}" --argjson settle "$SETTLE" \
+    --slurpfile ev <(read_events) \
+    --slurpfile ag <(printf '%s\n' "$agents") \
+    --slurpfile pn <(printf '%s\n' "$panes") \
+    "$JQ_DEFS"'
+    ($ev | summarize) as $sum
+    | $ag[0] as $agents | $pn[0] as $panes
+    | (if $agents == null then
+         [ $sum | to_entries[]
+           | select(.value.latest != null and .value.latest != "cleared")
+           | { sid: .key, a: null } ]
+       else
+         [ $agents[] | objects | select((.sessionId | type) == "string")
+           | { sid: .sessionId, a: . } ] | unique_by(.sid)
+       end)
+    | map(.sid as $sid | .a as $a | $sum[$sid] as $e
+        | ($e.pane_id // null) as $pid
+        | { session_id: $sid,
+            kind: ($a.kind // "interactive"),
+            state: (if $e != null and $e.latest != null then $e | ev_state($now; $settle)
+                    elif $a != null then $a | agent_state
+                    else null end),
+            pane_id: $pid,
+            title: (if $panes == null or $pid == null then null
+                    else ([$panes[] | select(.pane_id == $pid) | .title] | first) end),
+            name: ($a.name // null),
+            cwd: ($a.cwd // $e.cwd // null) })
+    | sort_by([({waiting: 0, working: 1, done: 2}[.state // ""] // 3), .session_id])
+  ') || die "could not join the session sources"
+
+  if [ "$json" -eq 1 ]; then
+    printf '%s\n' "$rows"
+    return 0
+  fi
+  if [ "$(jq length <<<"$rows")" -eq 0 ]; then
+    echo '(no sessions)'
+    return 0
+  fi
+  local fmt='%-8s %-11s %-5s %-8s %-24s %s\n'
+  # shellcheck disable=SC2059
+  printf "$fmt" STATE KIND PANE SESSION NAME CWD
+  # Empty fields become "-": tab is IFS whitespace, so `read` would merge two tabs.
+  local state kind pane sid nm cwd
+  while IFS=$'\t' read -r state kind pane sid nm cwd; do
+    # shellcheck disable=SC2059
+    printf "$fmt" "$state" "$kind" "$pane" "$sid" "$nm" "$cwd"
+  done < <(jq -r '.[] | [ (.state // "-"), .kind, (.pane_id // "-" | tostring),
+      .session_id[0:8], ((.name // "-") | gsub("[\t\n]"; " ")),
+      ((.cwd // "-") | sub(".*/(?=.)"; "")) ] | @tsv' <<<"$rows")
+}
+
+cmd_watch() {
+  local session='' state=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --session) [ $# -ge 2 ] || usage_error "watch: --session needs a value"; session=$2; shift 2 ;;
+      --state) [ $# -ge 2 ] || usage_error "watch: --state needs a value"; state=$2; shift 2 ;;
+      *) usage_error "watch: unknown argument: $1" ;;
+    esac
+  done
+  mkdir -p "$STATE_DIR" || die "cannot create $STATE_DIR"
+
+  # tail and jq run as children rather than as a pipeline so the trap can name them:
+  # a signal to this shell alone (timeout, a parent's kill) would otherwise leave
+  # both running, holding the caller's stdout open.
+  exec 3< <(exec tail -n 0 -F -- "$EVENTS" 2> /dev/null)
+  tail_pid=$!
+  jq --unbuffered -cR --arg s "$session" --arg x "$state" '
+    fromjson? // empty | objects
+    | select($s == "" or ((.session_id // "") | tostring | startswith($s)))
+    | select($x == "" or .state == $x)' <&3 &
+  jq_pid=$!
+  exec 3<&-
+  trap 'kill "$tail_pid" "$jq_pid" 2> /dev/null; exit 143' TERM INT HUP
+  wait "$jq_pid"
+}
+
+cmd_wait() {
+  local new=false timeout_s='' target=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --new) new=true; shift ;;
+      --timeout) [ $# -ge 2 ] || usage_error "wait: --timeout needs a value"; timeout_s=$2; shift 2 ;;
+      -*) usage_error "wait: unknown option: $1" ;;
+      *) [ -z "$target" ] || usage_error "wait: one target only"; target=$1; shift ;;
+    esac
+  done
+  [ -n "$target" ] || usage_error "wait: missing target"
+  case "$timeout_s" in
+    '') ;;
+    *[!0-9]*) usage_error "wait: --timeout takes whole seconds" ;;
+  esac
+
+  local start=$EPOCHREALTIME
+  local start_us=${start/./} deadline_us=0
+  [ -n "$timeout_s" ] && deadline_us=$((start_us + timeout_s * 1000000))
+
+  # --all: a worker that finished before (or while) we wait is `stopped`, and only
+  # --all lists it; without it, the same worker would be "unknown" or "gone".
+  local agents panes pane=null sid=''
+  agents=$(agents_json --all) || agents=null
+  if [[ $target =~ ^[0-9]+$ ]]; then
+    pane=$target
+    # The session is looked up again on every poll, so a pane spawned a moment ago
+    # (no event yet) is waited on; only a pane neither source knows is refused. A
+    # failed `wezterm cli list` is not evidence the pane is absent.
+    if ! jq -e -n --argjson p "$pane" --slurpfile ev <(read_events) \
+        'any($ev[]; .pane_id == $p)' > /dev/null; then
+      if panes=$(panes_json) && ! jq -e --argjson p "$pane" 'any(.[]; .pane_id == $p)' \
+          > /dev/null <<<"$panes"; then
+        echo "agents: no such pane: $pane" >&2
+        exit 2
+      fi
+    fi
+  else
+    local matches=()
+    mapfile -t matches < <(jq -n -r --arg t "$target" \
+      --slurpfile ev <(read_events) --slurpfile ag <(printf '%s\n' "$agents") '
+      ([$ev[].session_id | strings] + [($ag[0] // [])[] | objects | .sessionId | strings])
+      | unique
+      | if any(.[]; . == $t) then [$t] else map(select(startswith($t))) end
+      | .[]')
+    if [ "${#matches[@]}" -gt 1 ]; then
+      echo "agents: ambiguous target: $target matches ${#matches[@]} sessions" >&2
+      exit 2
+    fi
+    if [ "${#matches[@]}" -eq 0 ]; then
+      # Without the inventory a fleet session is invisible, so "no match" proves nothing.
+      [ "$agents" != null ] || die "claude agents failed; cannot resolve $target"
+      echo "agents: no session matches: $target" >&2
+      exit 2
+    fi
+    sid=${matches[0]}
+  fi
+
+  local verdict
+  while :; do
+    panes=null
+    if [ "$pane" != null ]; then panes=$(panes_json) || panes=null; fi
+    verdict=$(jq -n -r --argjson now "$EPOCHREALTIME" --argjson settle "$SETTLE" \
+      --argjson start "${start%.*}" --argjson new "$new" \
+      --arg sid "$sid" --argjson pane "$pane" \
+      --slurpfile ev <(read_events) \
+      --slurpfile ag <(printf '%s\n' "$agents") \
+      --slurpfile pn <(printf '%s\n' "$panes") \
+      "$JQ_DEFS"'
+      ($ev | summarize) as $sum
+      | $ag[0] as $agents | $pn[0] as $panes
+      # Pane ids are reused (a mux restart numbers from 0 again; a pane can run
+      # claude twice), so under --new an older session on the pane is not the target.
+      | (if $sid != "" then $sid
+         else [$ev[] | select(.pane_id == $pane)
+                     | select(($new | not)
+                              or ((.ts | if type == "string" then epoch else null end) // 0) >= $start)
+                     | .session_id | strings] | last end) as $s
+      | (if $s == null then null else $sum[$s] end) as $e
+      | (if $agents == null or $s == null then null
+         else [$agents[] | objects | select(.sessionId == $s)] | first end) as $a
+      | if $e != null and $e.latest == "done" and ($e | age($now)) != null
+           and ($e | age($now)) >= $settle and (($new | not) or $e.ts >= $start)
+        then "done"
+        elif $e != null and $e.latest == "cleared" then "done"
+        elif $pane != null and $panes != null and (any($panes[]; .pane_id == $pane) | not)
+        then "gone"
+        # Only a successful inventory can say a session is gone; a failed one says nothing.
+        # A pane target ends with its pane, not with whichever session last used it.
+        elif $sid != "" and $agents != null and $a == null then "gone"
+        elif ($e == null or $e.latest == null) and $a != null and $a.kind == "background"
+             and ($a.state | bg_state) == "done"
+        then "done"
+        else "pending" end
+    ') || die "could not read session state"
+    case "$verdict" in
+      done|gone) exit 0 ;;
+    esac
+    if [ -n "$timeout_s" ] && [ "${EPOCHREALTIME/./}" -ge "$deadline_us" ]; then
+      exit 124
+    fi
+    sleep "$POLL"
+    agents=$(agents_json --all) || agents=null
+  done
+}
+
+need_pane() {
+  [[ ${1:-} =~ ^[0-9]+$ ]] || usage_error "$2: pane id must be a number, got '${1:-}'"
+}
+
+cmd_send() {
+  local enter=1
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --no-enter) enter=0; shift ;;
+      --) shift; break ;;
+      -*) usage_error "send: unknown option: $1" ;;
+      *) break ;;
+    esac
+  done
+  need_pane "${1:-}" send
+  local pane=$1 text
+  shift
+  if [ $# -gt 0 ]; then text="$*"; else text=$(cat); fi
+  # Pasted, so a multi-line prompt arrives as one message rather than one per line;
+  # the Enter goes separately, outside the paste, so the TUI reads it as submit.
+  "$WEZTERM_BIN" cli send-text --pane-id "$pane" -- "$text" || exit
+  if [ "$enter" -eq 1 ]; then
+    "$WEZTERM_BIN" cli send-text --pane-id "$pane" --no-paste $'\r' || exit
+  fi
+}
+
+cmd_get() {
+  local lines=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --lines) [ $# -ge 2 ] || usage_error "get: --lines needs a value"; lines=$2; shift 2 ;;
+      -*) usage_error "get: unknown option: $1" ;;
+      *) break ;;
+    esac
+  done
+  need_pane "${1:-}" get
+  [ $# -eq 1 ] || usage_error "get: one pane only"
+  local args=(cli get-text --pane-id "$1")
+  if [ -n "$lines" ]; then
+    [[ $lines =~ ^[0-9]+$ ]] || usage_error "get: --lines must be a number"
+    args+=(--start-line "-$lines")
+  fi
+  "$WEZTERM_BIN" "${args[@]}"
+}
+
+cmd_spawn() {
+  local args=(cli spawn)
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --cwd) [ $# -ge 2 ] || usage_error "spawn: --cwd needs a value"; args+=(--cwd "$2"); shift 2 ;;
+      --new-window) args+=(--new-window); shift ;;
+      --pane-id) need_pane "${2:-}" spawn; args+=(--pane-id "$2"); shift 2 ;;
+      --) shift; break ;;
+      *) usage_error "spawn: unknown argument: $1 (put the program after --)" ;;
+    esac
+  done
+  [ $# -gt 0 ] || set -- claude
+  "$WEZTERM_BIN" "${args[@]}" -- "$@"
+}
+
+usage() {
+  cat <<'USAGE'
+agents — Claude Code agents across wezterm panes and the fleet
+
+  agents ls [--json]             every session: hook events joined with `claude agents`
+                                 and wezterm panes (state settles like the tab badge);
+                                 stopped fleet workers are not listed
+  agents watch [--session S] [--state X]
+                                 stream new hook events as JSON lines (S is a prefix)
+  agents wait [--new] [--timeout SEC] <pane-id|session-id-prefix>
+                                 block until the agent's done has settled, it is
+                                 cleared, or it is gone; --new ignores a done from
+                                 before the wait began. Exit 2: unknown or ambiguous
+                                 target, 124: timed out
+  agents send [--no-enter] <pane> [text...]
+                                 paste text (or stdin) into a pane, then press Enter
+  agents get [--lines N] <pane>  print a pane's screen, plus N lines of scrollback
+  agents spawn [--cwd DIR] [--new-window] [--pane-id N] [-- PROG...]
+                                 open a pane running PROG (default: claude); prints
+                                 the new pane id
+USAGE
+}
+
+case "${1:-}" in
+  ls) shift; cmd_ls "$@" ;;
+  watch) shift; cmd_watch "$@" ;;
+  wait) shift; cmd_wait "$@" ;;
+  send) shift; cmd_send "$@" ;;
+  get) shift; cmd_get "$@" ;;
+  spawn) shift; cmd_spawn "$@" ;;
+  ""|-h|--help|help) usage ;;
+  *) usage >&2; exit 64 ;;
+esac

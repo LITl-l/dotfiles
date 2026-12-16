@@ -85,6 +85,43 @@ do
   eq('sort', table.concat(ids, ','), '9,1,3,5')
 end
 
+-- fleet-entries: only background rows in a state the picker can rank survive.
+do
+  local es = S.fleet_entries({
+    { kind = 'background', state = 'waiting', session_id = 'b1', name = 'w1', cwd = '/x' },
+    { kind = 'interactive', state = 'working', session_id = 'i1' },
+    { kind = 'background', state = 'odd', session_id = 'b2' },
+  })
+  eq('fleet-entries count', #es, 1)
+  eq('fleet-entries id', es[1] and es[1].session_id, 'b1')
+  eq('fleet-entries label', es[1] and es[1].label, '[waiting] fleet: w1  /x')
+end
+
+-- fleet-entries-unnamed: a row without name or cwd is labelled by its short id.
+do
+  local es = S.fleet_entries({
+    { kind = 'background', state = 'done', session_id = 'c1da6c60-d107-4e77' },
+  })
+  eq('fleet-entries-unnamed', es[1] and es[1].label, '[done] fleet: c1da6c60  ')
+end
+
+eq('fleet-entries-nil', #S.fleet_entries(nil), 0)
+
+-- sort-mixed: panes first within a state, then sessions by id.
+do
+  local sorted = S.sort_entries({
+    { session_id = 'b2', state = 'working' },
+    { pane_id = 4, state = 'working' },
+    { session_id = 'b1', state = 'working' },
+    { pane_id = 9, state = 'waiting' },
+  })
+  local keys = {}
+  for _, e in ipairs(sorted) do
+    keys[#keys + 1] = tostring(e.pane_id or e.session_id)
+  end
+  eq('sort-mixed', table.concat(keys, ','), '9,4,b1,b2')
+end
+
 if count == 0 then
   io.stderr:write('agent_state_test: no assertions ran\n')
   os.exit(1)
