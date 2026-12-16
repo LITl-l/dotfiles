@@ -2,8 +2,10 @@
 -- counts in the status bar, a LEADER+s picker, and a toast when an agent
 -- starts waiting for the user. The state arrives as OSC 9;4 progress emitted
 -- by claude/wezterm-agent-state.sh; the decisions live in agent_state.lua.
+-- The picker also lists fleet (background) sessions, read from `agents ls`.
 local wezterm = require 'wezterm'
 local S = require 'agent_state'
+local platform = require 'platform'
 
 local M = {}
 
@@ -104,35 +106,93 @@ local function update(window)
   wezterm.GLOBAL.agent_panes = new
 end
 
+-- Same values as mux.lua's (not imported: mux.lua is owned by the mux track). The
+-- Windows GUI reaches the CLIs through wsl.exe, which starts them with no PATH, so
+-- they are named by absolute path.
+local WSL_DISTRO = 'NixOS'
+local WSL_PROFILE_BIN = '/home/nixos/.nix-profile/bin/'
+
+local function wsl_argv(prog, ...)
+  if platform.is_windows then
+    return { 'wsl.exe', '-d', WSL_DISTRO, '--', WSL_PROFILE_BIN .. prog, ... }
+  end
+  return { WSL_PROFILE_BIN .. prog, ... }
+end
+
+-- Fleet workers have no pane here, so their rows come from `agents ls --json`.
+-- Returns nil when the list cannot be had; the caller still shows the panes.
+local function fleet_rows()
+  local ok, success, stdout = pcall(wezterm.run_child_process, wsl_argv('agents', 'ls', '--json'))
+  if not ok or not success then
+    return nil
+  end
+  local parsed_ok, rows = pcall(wezterm.json_parse, stdout)
+  if not parsed_ok or type(rows) ~= 'table' then
+    return nil
+  end
+  return rows
+end
+
+local function attach(window, pane, session_id)
+  -- The id goes into an argv, never a shell, but it is still checked: it came
+  -- from another process's output.
+  if not session_id:match('^[%w-]+$') then
+    return
+  end
+  local args
+  if platform.is_windows then
+    args = wsl_argv('claude', 'attach', session_id)
+  else
+    args = { 'claude', 'attach', session_id }
+  end
+  window:perform_action(wezterm.action.SpawnCommandInNewTab { args = args }, pane)
+end
+
 local function pick(window, pane)
   local entries = {}
   each_pane(function(p)
     local id = p:pane_id()
     entries[#entries + 1] = { pane_id = id, state = shown(id), pane = p }
   end)
+  local rows = fleet_rows()
+  if rows == nil then
+    window:toast_notification('Claude Code', 'fleet list unavailable', nil, 3000)
+  end
+  for _, e in ipairs(S.fleet_entries(rows)) do
+    entries[#entries + 1] = e
+  end
   entries = S.sort_entries(entries)
   if #entries == 0 then
-    window:toast_notification('Claude Code', 'no agent panes', nil, 3000)
+    window:toast_notification('Claude Code', 'no agents', nil, 3000)
     return
   end
   local choices = {}
   for _, e in ipairs(entries) do
-    choices[#choices + 1] = {
-      id = tostring(e.pane_id),
-      label = '[' .. e.state .. '] ' .. e.pane:get_title() .. '  ' .. cwd_of(e.pane),
-    }
+    if e.pane_id ~= nil then
+      choices[#choices + 1] = {
+        id = 'p:' .. e.pane_id,
+        label = '[' .. e.state .. '] ' .. e.pane:get_title() .. '  ' .. cwd_of(e.pane),
+      }
+    else
+      choices[#choices + 1] = { id = 's:' .. e.session_id, label = e.label }
+    end
   end
   window:perform_action(
     wezterm.action.InputSelector {
       title = 'Claude agents',
       choices = choices,
-      action = wezterm.action_callback(function(_, _, id)
+      action = wezterm.action_callback(function(win, p, id)
         if id == nil then
           return
         end
-        local target = wezterm.mux.get_pane(tonumber(id))
-        if target then
-          target:activate()
+        local kind, value = id:match('^(%a):(.+)$')
+        if kind == 'p' then
+          local target = wezterm.mux.get_pane(tonumber(value))
+          if target then
+            target:activate()
+          end
+        elseif kind == 's' then
+          attach(win, p, value)
         end
       end),
     },
