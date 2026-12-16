@@ -45,8 +45,9 @@ the forbidden set is always one worker behind.
 - **A braced array read of bash's capitalised pipeline-status variable**, even in a bare
   `echo`, prompts under `acceptEdits` (it does not in an interactive `auto` session, so an
   interactive check cannot clear it). Take exit statuses the redirect way: `<cmd> >
-  <logfile> 2>&1` on one line, `echo $?` on the next, then `grep`/`tail` the log in a
-  separate call.
+  <logfile> 2>&1` on one line, `echo $?` on the next line of the same Bash call (each call
+  starts a fresh shell, so `$?` in a separate call is always 0), then `grep`/`tail` the
+  log in a separate call.
 - **Parentheses inside a quoted string: UNMEASURED.** Avoid them until someone measures
   it under `acceptEdits`.
 
