@@ -398,6 +398,61 @@ collect_bg
 want_lines 'map(.session_id) == ["s1"]'
 ok
 
+# ---------------------------------------------------------------- send / get / spawn
+
+want_calls() {
+  local n=0
+  [ -f "$D/wezterm.argv" ] && n=$(wc -l < "$D/wezterm.argv")
+  [ "$n" -eq "$1" ] || fail "wanted $1 wezterm call(s), got $n: $(cat -v "$D/wezterm.argv" 2>/dev/null)"
+}
+
+setup send-enter
+run send 7 hello world
+want_rc 0
+want_calls 2
+want_argv 1 cli send-text --pane-id 7 -- 'hello world'
+want_argv 2 cli send-text --pane-id 7 --no-paste $'\r'
+ok
+
+setup send-no-enter
+run send --no-enter 7 hello
+want_rc 0
+want_calls 1
+want_argv 1 cli send-text --pane-id 7 -- hello
+ok
+
+setup send-stdin
+echo hi > "$D/stdin"
+STDIN=$D/stdin run send 7
+want_rc 0
+want_argv 1 cli send-text --pane-id 7 -- hi
+ok
+
+setup send-bad-pane
+run send x hi
+want_rc 64
+[ ! -e "$D/wezterm.argv" ] || fail "wezterm was called: $(cat -v "$D/wezterm.argv")"
+ok
+
+setup get-lines
+run get --lines 50 7
+want_rc 0
+want_argv 1 cli get-text --pane-id 7 --start-line -50
+ok
+
+setup spawn-default
+run spawn --cwd /w
+want_rc 0
+want_argv 1 cli spawn --cwd /w -- claude
+[ "$(cat "$D/stdout")" = 7 ] || fail "stdout: $(cat -v "$D/stdout")"
+ok
+
+setup spawn-prog
+run spawn -- bash -l
+want_rc 0
+want_argv 1 cli spawn -- bash -l
+ok
+
 # ---------------------------------------------------------------- end
 
 # Zero cases means the harness stopped running them, not that the CLI works.

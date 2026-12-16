@@ -292,6 +292,66 @@ cmd_wait() {
   done
 }
 
+need_pane() {
+  [[ ${1:-} =~ ^[0-9]+$ ]] || usage_error "$2: pane id must be a number, got '${1:-}'"
+}
+
+cmd_send() {
+  local enter=1
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --no-enter) enter=0; shift ;;
+      --) shift; break ;;
+      -*) usage_error "send: unknown option: $1" ;;
+      *) break ;;
+    esac
+  done
+  need_pane "${1:-}" send
+  local pane=$1 text
+  shift
+  if [ $# -gt 0 ]; then text="$*"; else text=$(cat); fi
+  # Pasted, so a multi-line prompt arrives as one message rather than one per line;
+  # the Enter goes separately, outside the paste, so the TUI reads it as submit.
+  "$WEZTERM_BIN" cli send-text --pane-id "$pane" -- "$text" || exit
+  if [ "$enter" -eq 1 ]; then
+    "$WEZTERM_BIN" cli send-text --pane-id "$pane" --no-paste $'\r' || exit
+  fi
+}
+
+cmd_get() {
+  local lines=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --lines) [ $# -ge 2 ] || usage_error "get: --lines needs a value"; lines=$2; shift 2 ;;
+      -*) usage_error "get: unknown option: $1" ;;
+      *) break ;;
+    esac
+  done
+  need_pane "${1:-}" get
+  [ $# -eq 1 ] || usage_error "get: one pane only"
+  local args=(cli get-text --pane-id "$1")
+  if [ -n "$lines" ]; then
+    [[ $lines =~ ^[0-9]+$ ]] || usage_error "get: --lines must be a number"
+    args+=(--start-line "-$lines")
+  fi
+  "$WEZTERM_BIN" "${args[@]}"
+}
+
+cmd_spawn() {
+  local args=(cli spawn)
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --cwd) [ $# -ge 2 ] || usage_error "spawn: --cwd needs a value"; args+=(--cwd "$2"); shift 2 ;;
+      --new-window) args+=(--new-window); shift ;;
+      --pane-id) need_pane "${2:-}" spawn; args+=(--pane-id "$2"); shift 2 ;;
+      --) shift; break ;;
+      *) usage_error "spawn: unknown argument: $1 (put the program after --)" ;;
+    esac
+  done
+  [ $# -gt 0 ] || set -- claude
+  "$WEZTERM_BIN" "${args[@]}" -- "$@"
+}
+
 usage() {
   cat <<'USAGE'
 agents — Claude Code agents across wezterm panes and the fleet
@@ -305,6 +365,12 @@ agents — Claude Code agents across wezterm panes and the fleet
                                  cleared, or it is gone; --new ignores a done from
                                  before the wait began. Exit 2: unknown or ambiguous
                                  target, 124: timed out
+  agents send [--no-enter] <pane> [text...]
+                                 paste text (or stdin) into a pane, then press Enter
+  agents get [--lines N] <pane>  print a pane's screen, plus N lines of scrollback
+  agents spawn [--cwd DIR] [--new-window] [--pane-id N] [-- PROG...]
+                                 open a pane running PROG (default: claude); prints
+                                 the new pane id
 USAGE
 }
 
@@ -312,6 +378,9 @@ case "${1:-}" in
   ls) shift; cmd_ls "$@" ;;
   watch) shift; cmd_watch "$@" ;;
   wait) shift; cmd_wait "$@" ;;
+  send) shift; cmd_send "$@" ;;
+  get) shift; cmd_get "$@" ;;
+  spawn) shift; cmd_spawn "$@" ;;
   ""|-h|--help|help) usage ;;
   *) usage >&2; exit 64 ;;
 esac
