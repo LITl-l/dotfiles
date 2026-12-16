@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# agents — see and drive Claude Code agents from a script or the wezterm picker.
+#
+# Three sources are joined on session id, because none of them is complete alone:
+#   - the event file claude/wezterm-agent-state.sh appends to: state transitions with
+#     timestamps and pane ids, but for interactive sessions only;
+#   - `claude agents --json`: every live session, background ones included, but with
+#     no pane and no history (so no settle window);
+#   - `wezterm cli list`: pane titles and whether a pane still exists.
+#
+# Exit codes: 0 ok, 1 a dependency is missing or failed, 2 the target is unknown or
+# ambiguous, 64 usage error, 124 timed out.
+set -o nounset
+set -o pipefail
+
+# Appended, not prepended: the Windows GUI runs this through `wsl.exe -- <path>` with
+# an empty PATH, while a caller's (or a test's) PATH must keep precedence.
+HOME=${HOME:-/home/${USER:-nixos}}
+PATH="${PATH:+$PATH:}$HOME/.nix-profile/bin:/etc/profiles/per-user/${USER:-nixos}/bin:/run/current-system/sw/bin"
+
+# Test seams; the first two share their names with the hook.
+STATE_DIR=${WEZTERM_AGENTS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wezterm-agents}
+CLAUDE_BIN=${WEZTERM_AGENTS_CLAUDE:-claude}
+WEZTERM_BIN=${WEZTERM_AGENTS_WEZTERM:-wezterm}
+# Matches SETTLE_SECONDS in wezterm/agent_state.lua.
+SETTLE=${WEZTERM_AGENTS_SETTLE:-4}
+EVENTS=$STATE_DIR/events.jsonl
+
+die() { printf 'agents: %s\n' "$*" >&2; exit 1; }
+usage_error() { printf 'agents: %s\n' "$*" >&2; usage >&2; exit 64; }
+command -v jq > /dev/null 2>&1 || die "missing dependency: jq"
+
+# The rotated file first, so the output is in write order: a session whose last line
+# was rotated out is still found. A line the hook cut short, a blank line or a
+# non-object is dropped rather than failing the whole read.
+read_events() {
+  local f
+  for f in "$EVENTS.1" "$EVENTS"; do
+    [ -r "$f" ] || continue
+    jq -cR 'fromjson? // empty | objects' "$f"
+  done
+}
+
+agents_json() {
+  local out
+  out=$(timeout 3 "$CLAUDE_BIN" agents --json 2> /dev/null) || return 1
+  jq -e 'type == "array"' > /dev/null 2>&1 <<<"$out" || return 1
+  printf '%s\n' "$out"
+}
+
+panes_json() {
+  local out
+  out=$(timeout 3 "$WEZTERM_BIN" cli list --format json 2> /dev/null) || return 1
+  jq -e 'type == "array"' > /dev/null 2>&1 <<<"$out" || return 1
+  printf '%s\n' "$out"
+}
+
+# Shared by ls and wait. Every jq program below starts with these definitions.
+#
+# The hook writes whole seconds, so an event stamped ts happened somewhere in
+# [ts, ts+1). Its age is taken from ts+1: a done is called settled only once the
+# settle window has certainly passed, never up to a second early.
+# The $names in it are jq variables, hence the single quotes.
+# shellcheck disable=SC2016
+JQ_DEFS='
+def bg_state:
+  if . == "working" or . == "running" or . == "busy" then "working"
+  elif . == "blocked" or . == "waiting" or . == "needs_input" then "waiting"
+  elif . == "done" or . == "stopped" or . == "completed" or . == "idle" then "done"
+  else . end;
+def int_status:
+  if . == "busy" then "working" elif . == "idle" then "done" else . end;
+def epoch: try fromdateiso8601 catch null;
+# events -> {session_id: {latest, ts, prev, pane_id, cwd}}; group_by is stable, so
+# each group keeps write order.
+def summarize:
+  map(select((.session_id | type) == "string"))
+  | group_by(.session_id)
+  | map(. as $rows
+      | ($rows | map(select(.state != null))) as $st
+      | { key: $rows[0].session_id,
+          value: {
+            latest: ($st | last | .state?),
+            ts: ($st | last | .ts? | if type == "string" then epoch else null end),
+            prev: (if ($st | length) > 1 then $st[-2].state else null end),
+            pane_id: ([$rows[].pane_id | select(. != null)] | last),
+            cwd: ([$rows[].cwd | select(. != null)] | last) } })
+  | from_entries;
+def age($now): if .ts == null then null else $now - (.ts + 1) end;
+# The Lua settle rule: a done younger than the window shows the state before it.
+def ev_state($now; $settle):
+  if .latest == "done" and .prev != null and .prev != "cleared"
+     and age($now) != null and age($now) < $settle
+  then .prev else .latest end;
+def agent_state:
+  if .kind == "background" then .state | bg_state else .status | int_status end;
+'
+
+cmd_ls() {
+  local json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      *) usage_error "ls: unknown argument: $1" ;;
+    esac
+  done
+
+  local agents panes
+  if ! agents=$(agents_json); then
+    agents=null
+    echo 'agents: claude agents failed; showing event-file sessions only' >&2
+  fi
+  if ! panes=$(panes_json); then
+    panes=null
+    echo 'agents: wezterm cli list failed; pane titles unavailable' >&2
+  fi
+
+  local rows
+  rows=$(jq -n --argjson now "${EPOCHREALTIME:-$(date +%s)}" --argjson settle "$SETTLE" \
+    --slurpfile ev <(read_events) \
+    --slurpfile ag <(printf '%s\n' "$agents") \
+    --slurpfile pn <(printf '%s\n' "$panes") \
+    "$JQ_DEFS"'
+    ($ev | summarize) as $sum
+    | $ag[0] as $agents | $pn[0] as $panes
+    | (if $agents == null then
+         [ $sum | to_entries[]
+           | select(.value.latest != null and .value.latest != "cleared")
+           | { sid: .key, a: null } ]
+       else
+         [ $agents[] | objects | select((.sessionId | type) == "string")
+           | { sid: .sessionId, a: . } ] | unique_by(.sid)
+       end)
+    | map(.sid as $sid | .a as $a | $sum[$sid] as $e
+        | ($e.pane_id // null) as $pid
+        | { session_id: $sid,
+            kind: ($a.kind // "interactive"),
+            state: (if $e != null and $e.latest != null then $e | ev_state($now; $settle)
+                    elif $a != null then $a | agent_state
+                    else null end),
+            pane_id: $pid,
+            title: (if $panes == null or $pid == null then null
+                    else ([$panes[] | select(.pane_id == $pid) | .title] | first) end),
+            name: ($a.name // null),
+            cwd: ($a.cwd // $e.cwd // null) })
+    | sort_by([({waiting: 0, working: 1, done: 2}[.state // ""] // 3), .session_id])
+  ') || die "could not join the session sources"
+
+  if [ "$json" -eq 1 ]; then
+    printf '%s\n' "$rows"
+    return 0
+  fi
+  if [ "$(jq length <<<"$rows")" -eq 0 ]; then
+    echo '(no sessions)'
+    return 0
+  fi
+  local fmt='%-8s %-11s %-5s %-8s %-24s %s\n'
+  # shellcheck disable=SC2059
+  printf "$fmt" STATE KIND PANE SESSION NAME CWD
+  # Empty fields become "-": tab is IFS whitespace, so `read` would merge two tabs.
+  local state kind pane sid nm cwd
+  while IFS=$'\t' read -r state kind pane sid nm cwd; do
+    # shellcheck disable=SC2059
+    printf "$fmt" "$state" "$kind" "$pane" "$sid" "$nm" "$cwd"
+  done < <(jq -r '.[] | [ (.state // "-"), .kind, (.pane_id // "-" | tostring),
+      .session_id[0:8], ((.name // "-") | gsub("[\t\n]"; " ")),
+      ((.cwd // "-") | sub(".*/(?=.)"; "")) ] | @tsv' <<<"$rows")
+}
+
+usage() {
+  cat <<'USAGE'
+agents — Claude Code agents across wezterm panes and the fleet
+
+  agents ls [--json]             every session: hook events joined with `claude agents`
+                                 and wezterm panes (state settles like the tab badge)
+USAGE
+}
+
+case "${1:-}" in
+  ls) shift; cmd_ls "$@" ;;
+  ""|-h|--help|help) usage ;;
+  *) usage >&2; exit 64 ;;
+esac
