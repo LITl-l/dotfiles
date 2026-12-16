@@ -2,17 +2,16 @@
 
 ## Commits and PRs
 
-Title: gitmoji + conventional commit, scope mandatory — `:emoji: type(scope): description`.
+Title: conventional commit, scope mandatory, no emoji — `type(scope): description`.
 
 ```
-:sparkles: feat(fish): add git shortcut function
-:bug: fix(nvim): resolve LSP startup error
-:memo: docs(readme): update install steps
+feat(fish): add git shortcut function
+fix(nvim): resolve LSP startup error
+docs(readme): update install steps
 ```
 
-Common pairs: `:sparkles: feat`, `:bug: fix`, `:recycle: refactor`, `:memo: docs`,
-`:white_check_mark: test`, `:art: style`, `:wrench: chore`. The body says why; the diff
-shows what. This repo uses jj — see `CLAUDE.md`.
+Common types: `feat`, `fix`, `refactor`, `docs`, `test`, `style`, `chore`.
+The body says why; the diff shows what. This repo uses jj — see `CLAUDE.md`.
 
 ## Before committing
 

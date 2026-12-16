@@ -23,11 +23,11 @@ jj workspace add --name <name> ~/wkspace/worktree/<type>/<name>
 cd ~/wkspace/worktree/<type>/<name>
 
 # Describe the current empty @ with the initial message, then add scratch @ above it.
-jj describe -m ":emoji: <type>(<scope>): <description>"
+jj describe -m "<type>(<scope>): <description>"
 jj new   # empty scratch; edits happen here and get squashed down
 ```
 
-For the edit workflow (commits accumulate directly on `@`), replace the two lines above with `jj new -m ":emoji: <type>(<scope>): <description>"` and edit in-place.
+For the edit workflow (commits accumulate directly on `@`), replace the two lines above with `jj new -m "<type>(<scope>): <description>"` and edit in-place.
 
 ## Task: $ARGUMENTS
 
@@ -65,7 +65,7 @@ Squash workflow (default):
 
 ```bash
 # Fold the scratch @ hunks into the described parent
-jj squash -m ":emoji: type(scope): description"
+jj squash -m "type(scope): description"
 
 # Create the conventional bookmark on the described commit (@- is the parent
 # since the described commit was @ before the squash moved hunks into it; after

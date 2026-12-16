@@ -94,10 +94,10 @@ Always verify with `jj log` before pushing.
 
 ## PR Title Format
 
-Follow gitmoji + conventional commit with **mandatory scope**:
-- `:sparkles: feat(scope): description`
-- `:bug: fix(scope): description`
-- `:recycle: refactor(scope): description`
+Follow conventional commit with **mandatory scope**, no emoji:
+- `feat(scope): description`
+- `fix(scope): description`
+- `refactor(scope): description`
 
 ## Arguments
 
