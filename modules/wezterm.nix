@@ -28,6 +28,7 @@ in
       xdg.configFile."wezterm/mux_version.lua".source = ../wezterm/mux_version.lua;
       xdg.configFile."wezterm/performance.lua".source = ../wezterm/performance.lua;
       xdg.configFile."wezterm/platform.lua".source = ../wezterm/platform.lua;
+      xdg.configFile."wezterm/port_probe.lua".source = ../wezterm/port_probe.lua;
       xdg.configFile."wezterm/sysinfo.lua".source = ../wezterm/sysinfo.lua;
       xdg.configFile."wezterm/tabline.lua".source = ../wezterm/tabline.lua;
       # tabline.lua requires this; it was missing here, so Home Manager-managed

@@ -595,6 +595,24 @@
             touch "$out"
           '';
 
+          # port_probe.lua builds the PowerShell string the Windows GUI runs, so
+          # the address rejections here are the injection guard's only test.
+          wezterm-port-probe-lua = pkgs.runCommand "wezterm-port-probe-lua"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.lua5_4 ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+
+            set -o errexit
+            set -o nounset
+
+            lua tests/wezterm/port_probe_test.lua wezterm
+            touch "$out"
+          '';
+
           # The rendered units, not modules/cloudflared.nix, are what systemd reads:
           # a grep of the Nix source would keep passing on a commented-out line.
           # Their properties are the safety contract -- the env file both carries
