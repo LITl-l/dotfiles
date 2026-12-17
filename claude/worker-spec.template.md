@@ -13,10 +13,11 @@ What outcome is wanted, in one or two sentences. State the intent, not the steps
 - Writable paths: <the worker's own jj workspace, e.g. ~/wkspace/worktree/feature/xyz>
 - Do NOT touch: <paths owned by other workers, the main checkout, unrelated modules>
 - Out of scope: <adjacent work this worker must leave alone>
-- Scratch space: under `/home/nixos/wkspace/` only. Input under another session's `/tmp`
-  scratchpad blocked a worker on its first tool call.
-- If a baseline snapshot is wanted, stage it under `/home/nixos/wkspace/` yourself and
-  name the path here; the worker cannot copy it into place.
+- Scratch space: `~/wkspace/worktree/<type>/<name>.fleet/`, beside your jj workspace (jj
+  snapshots files inside it). Spec, result.md, logs and baselines go there; never loose in
+  the `~/wkspace` root, never another session's `/tmp` scratchpad (it blocked a worker).
+- If a baseline snapshot is wanted, stage it in that `.fleet/` dir yourself and name the
+  path here; the worker cannot copy it into place.
 
 ### What is known to work
 
@@ -80,7 +81,7 @@ exists so a human approves pushes. Stop the worker at "change described with `jj
 
 ## Output
 
-- Write the result to: <absolute path, e.g. ~/.claude/fleet/<task>/result.md>
+- Write the result to: <absolute path, e.g. ~/wkspace/worktree/<type>/<name>.fleet/result.md>
 - Format: what the meta agent should find there — decisions made, files changed,
   commands run with their actual output, and anything left undone.
 
