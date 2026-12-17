@@ -6,7 +6,7 @@
 # for 24 days. Fish's lowercase `$pipestatus` is empty in bash, so it always "succeeds".
 #
 # Deny, not ask: a background worker cannot answer an ask. The reason text offers the
-# redirect-then-read shape, not a generated `Corrected command:` -- bash's braced
+# one-line redirect shape, not a generated `Corrected command:` -- bash's braced
 # pipeline-status array read itself prompts under acceptEdits, and rewriting a pipeline
 # needs a log path and a choice of stage that cannot be made mechanically.
 #
@@ -40,12 +40,12 @@ norm=$(printf '%s' "$cmd" | tr '\n' ';' | sed "s/'[^']*'//g" | sed 's/||/ /g')
 # fish syntax in bash. Unambiguous: bash spells its own pipeline-status array in
 # capitals, so a lowercase $pipestatus is the empty string here, every time.
 if printf '%s' "$norm" | grep -qE '\$[{]?pipestatus'; then
-  deny "\$pipestatus is fish syntax. The Bash tool runs bash, not your login fish, and bash expands it to the empty string -- 21 commands in this corpus did exactly this and all reported success. Do not translate it into bash's braced array read of the pipeline status either: that shape itself raised a permission prompt under --permission-mode acceptEdits and stalled a background worker, even in a bare echo. Drop the pipe instead -- redirect, then read the status on the next line: '<cmd> > <logfile> 2>&1' then 'echo \$?' -- and inspect <logfile> with grep or tail in a separate command."
+  deny "\$pipestatus is fish syntax. The Bash tool runs bash, not your login fish, and bash expands it to the empty string -- 21 commands in this corpus did exactly this and all reported success. Do not translate it into bash's braced array read of the pipeline status either: that shape itself raised a permission prompt under --permission-mode acceptEdits and stalled a background worker, even in a bare echo. Drop the pipe instead -- run '<cmd> > <logfile> 2>&1' as one line (the Bash tool itself reports a non-zero exit as an error; a second-line 'echo \$?' makes the command compound and prompts) -- and inspect <logfile> with grep or tail in a separate command."
 fi
 
 # `$?` read after a pipeline: that is the LAST stage's status.
 if printf '%s' "$norm" | grep -qE '\|.*;.*\$\?'; then
-  deny "\$? after a pipeline is the exit status of the LAST stage (tail/head/wc succeed on anything), not of the command you meant to check. This exact shape reported EXIT=0 while home-manager switch had failed its build, and the failure went unnoticed for 24 days. Do not reach for bash's braced array read of the pipeline status: that shape itself raised a permission prompt under --permission-mode acceptEdits and stalled a background worker, even in a bare echo. Drop the pipe instead -- redirect, then read the status on the next line: '<cmd> > <logfile> 2>&1' then 'echo \$?' -- and inspect <logfile> with grep or tail in a separate command."
+  deny "\$? after a pipeline is the exit status of the LAST stage (tail/head/wc succeed on anything), not of the command you meant to check. This exact shape reported EXIT=0 while home-manager switch had failed its build, and the failure went unnoticed for 24 days. Do not reach for bash's braced array read of the pipeline status: that shape itself raised a permission prompt under --permission-mode acceptEdits and stalled a background worker, even in a bare echo. Drop the pipe instead -- run '<cmd> > <logfile> 2>&1' as one line (the Bash tool itself reports a non-zero exit as an error; a second-line 'echo \$?' makes the command compound and prompts) -- and inspect <logfile> with grep or tail in a separate command."
 fi
 
 # Default: silent, defer to the permission rules.

@@ -13,10 +13,11 @@ What outcome is wanted, in one or two sentences. State the intent, not the steps
 - Writable paths: <the worker's own jj workspace, e.g. ~/wkspace/worktree/feature/xyz>
 - Do NOT touch: <paths owned by other workers, the main checkout, unrelated modules>
 - Out of scope: <adjacent work this worker must leave alone>
-- Scratch space: under `/home/nixos/wkspace/` only. Input under another session's `/tmp`
-  scratchpad blocked a worker on its first tool call.
-- If a baseline snapshot is wanted, stage it under `/home/nixos/wkspace/` yourself and
-  name the path here; the worker cannot copy it into place.
+- Scratch space: `~/wkspace/worktree/<type>/<name>.fleet/`, beside your jj workspace (jj
+  snapshots files inside it). Spec, result.md, logs and baselines go there; never loose in
+  the `~/wkspace` root, never another session's `/tmp` scratchpad (it blocked a worker).
+- If a baseline snapshot is wanted, stage it in that `.fleet/` dir yourself and name the
+  path here; the worker cannot copy it into place.
 
 ### What is known to work
 
@@ -44,10 +45,10 @@ the forbidden set is always one worker behind.
 
 - **A braced array read of bash's capitalised pipeline-status variable**, even in a bare
   `echo`, prompts under `acceptEdits` (it does not in an interactive `auto` session, so an
-  interactive check cannot clear it). Take exit statuses the redirect way: `<cmd> >
-  <logfile> 2>&1` on one line, `echo $?` on the next line of the same Bash call (each call
-  starts a fresh shell, so `$?` in a separate call is always 0), then `grep`/`tail` the
-  log in a separate call.
+  interactive check cannot clear it). Nor does a second-line `echo $?`: a multi-line
+  command is compound and prompts too. Run `<cmd> > <logfile> 2>&1` as ONE line; the Bash
+  tool reports a non-zero exit itself as an error ("Exit code N"), so no error means 0.
+  Then `grep`/`tail` the log in a separate call. Never `echo $?`.
 - **Parentheses inside a quoted string: UNMEASURED.** Avoid them until someone measures
   it under `acceptEdits`.
 
@@ -80,7 +81,7 @@ exists so a human approves pushes. Stop the worker at "change described with `jj
 
 ## Output
 
-- Write the result to: <absolute path, e.g. ~/.claude/fleet/<task>/result.md>
+- Write the result to: <absolute path, e.g. ~/wkspace/worktree/<type>/<name>.fleet/result.md>
 - Format: what the meta agent should find there — decisions made, files changed,
   commands run with their actual output, and anything left undone.
 

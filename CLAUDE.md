@@ -57,7 +57,8 @@ fleet spawn --name N --dir PATH --spec FILE
 - A spec without Boundary, Termination and Output is not dispatchable.
 - No gated action (push, PR, anything that prompts) in a worker's termination condition;
   workers stop at `jj describe -m` + result file, the orchestrator lands it.
-- Stage worker input under `/home/nixos/wkspace/`, never a `/tmp` scratchpad.
+- Stage worker files in `~/wkspace/worktree/<type>/<name>.fleet/`, beside its jj workspace
+  (jj snapshots files inside it); never `/tmp`, never loose in the `~/wkspace` root.
 - `blocked (permission prompt)` right after your `SendMessage` is that message — wait. With
   no `SendMessage` sent it is a real prompt that never clears — reap.
 - A task of a few tool calls goes to an in-process `Agent`, not `fleet`.

@@ -37,7 +37,7 @@ two background workers ran in-process in 19 tool calls).
    resolves inside the dotfiles checkout itself; the `~/.claude/` path works from
    any project.) Boundary, Termination and Output
    are mandatory; `fleet spawn` refuses a spec that omits them.
-   Stage any input the worker needs under `/home/nixos/wkspace/`, never `/tmp`. Then
+   Stage worker input in `~/wkspace/worktree/<type>/<name>.fleet/`, never `/tmp`. Then
    check that no termination condition names a command in `permissions.ask` or absent
    from `permissions.allow`: a background worker cannot answer a prompt, so such a
    done-condition is unsatisfiable by construction and wastes the entire run.
