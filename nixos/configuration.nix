@@ -59,9 +59,12 @@
       };
     };
 
-  # Private half: C:\Users\lith\.ssh\wezterm_wsl_mux on the Windows host.
+  # Private halves on the Windows host: C:\Users\lith\.ssh\wezterm_wsl_mux
+  # (loopback wsl-mux), C:\Users\lith\.ssh\wezterm_home_mux (home-mux via the
+  # Cloudflare tunnel).
   users.users.nixos.openssh.authorizedKeys.keys = [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxfMv2s1LqZsZD7xUargADXAvAkovZ+8aYPHvz52V4x wezterm-wsl-mux"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDku2yng8G+zTPZFnuwtwk7scmY/VTOTRJG4g0NObMQM wezterm-home-mux@home-win"
   ];
 
   # nix-ld: run unpatched dynamic binaries on NixOS
