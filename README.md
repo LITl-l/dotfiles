@@ -66,6 +66,46 @@ On `nixos@wsl`, `dotfiles.wezterm.mux.enable` runs a `wezterm-mux-server` user s
 WSL so panes outlive the GUI; `LEADER+a` attaches to it (one-time setup is in the header of
 `wezterm/mux.lua`). Tabs show Claude agent state; `LEADER+s` opens an agent picker.
 
+### Remote attach (home-mux)
+
+**When:** working from the laptop on another network and you want the home machine's panes.
+
+**Roles** — a machine's role is the env file it holds; neither file is in this repo. Create
+each with `install -D -m 600 /dev/null <file>`, fill it in, then start its unit
+(`systemctl --user start <unit>`; a unit skipped for a missing file is not retried on
+`home-manager switch`, and `wsl-keepalive` means no reboot retries it either):
+
+- home: `~/.config/cloudflared/tunnel.env` with `TUNNEL_TOKEN=…` (unit `cloudflared-tunnel`)
+- laptop: `~/.config/cloudflared/client.env` with `TUNNEL_SERVICE_HOSTNAME=ssh.<domain>`,
+  `TUNNEL_SERVICE_TOKEN_ID=…`, `TUNNEL_SERVICE_TOKEN_SECRET=…` (unit `cloudflared-access`)
+
+**Cloudflare dashboard, once:** a remotely-managed tunnel (copy its token); public hostname
+`ssh.<domain>` → `ssh://127.0.0.1:2222`; a self-hosted Access application on `ssh.<domain>`;
+a service token; a policy with action Service Auth that includes that token.
+
+**Per Windows client, once:** generate `%USERPROFILE%\.ssh\wezterm_home_mux` (ed25519); add
+its `.pub` to `users.users.nixos.openssh.authorizedKeys.keys` in `nixos/configuration.nix`
+and redeploy it by hand. While `cloudflared-access` is up, seed the known_hosts from
+PowerShell (libssh prompts otherwise; ASCII because PowerShell 5.1's `>` writes UTF-16):
+
+```powershell
+ssh-keyscan -p 2223 127.0.0.1 | Out-File -Encoding ascii "$env:USERPROFILE\.ssh\known_hosts_wezterm_home"
+```
+
+**Use:** `LEADER+SHIFT+a`. The version check compares the GUI against the *local* WSL pin, so
+keep both machines on `main` and each Windows nightly on the pinned commit.
+
+**Troubleshooting:**
+
+- Toast "nothing listening on 127.0.0.1:2223": the listener never came up —
+  `systemctl --user status cloudflared-access`; "condition failed" after placing the env
+  file means it was never started — `systemctl --user start cloudflared-access`.
+- ssh error after the port opened: the edge or Access side failed —
+  `journalctl --user -u cloudflared-access -n 50`. An open port is not proof the tunnel works.
+
+**Home stays up:** `wsl-keepalive` holds WSL up until a Windows reboot or `wsl --shutdown`;
+after a reboot it comes back the first time WezTerm is opened.
+
 ## Where things live
 
 | Path | What |

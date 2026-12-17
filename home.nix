@@ -17,6 +17,8 @@ in
     ./modules/claude-code.nix
     ./modules/pi.nix
     ./modules/llama-cpp.nix
+    ./modules/cloudflared.nix
+    ./modules/wsl-keepalive.nix
   ];
 
   # Let Home Manager manage itself

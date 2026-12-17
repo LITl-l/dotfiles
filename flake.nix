@@ -76,6 +76,8 @@
             # WSL-specific settings
             dotfiles.llamaCpp.cuda.enable = cuda;
             dotfiles.wezterm.mux.enable = true;
+            dotfiles.cloudflared.enable = true;
+            dotfiles.wslKeepalive.enable = true;
             # nvidia-smi ships with the Windows driver, not nixpkgs, so it runs through
             # nix-ld and finds libnvidia-ml.so.1 only via NIX_LD_LIBRARY_PATH, whose
             # system value covers programs.nix-ld.libraries alone. Prepended rather than
@@ -592,6 +594,103 @@
             lua tests/wezterm/agent_state_test.lua wezterm
             touch "$out"
           '';
+
+          # port_probe.lua builds the PowerShell string the Windows GUI runs, so
+          # the address rejections here are the injection guard's only test.
+          wezterm-port-probe-lua = pkgs.runCommand "wezterm-port-probe-lua"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.lua5_4 ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+
+            set -o errexit
+            set -o nounset
+
+            lua tests/wezterm/port_probe_test.lua wezterm
+            touch "$out"
+          '';
+
+          # The rendered units, not modules/cloudflared.nix, are what systemd reads:
+          # a grep of the Nix source would keep passing on a commented-out line.
+          # Their properties are the safety contract -- the env file both carries
+          # the secret and decides the role, and no secret, hostname or wildcard
+          # bind may ever reach an argv that `ps` shows.
+          cloudflared-units =
+            let
+              unit = name: self.homeConfigurations."nixos@wsl".config.xdg.configFile."systemd/user/${name}.service".source;
+            in
+            pkgs.runCommand "cloudflared-units"
+              {
+                tunnel = unit "cloudflared-tunnel";
+                access = unit "cloudflared-access";
+                keepalive = unit "wsl-keepalive";
+                muxLua = ./wezterm/mux.lua;
+                keysLua = ./wezterm/keybindings.lua;
+              } ''
+              fail=0
+              ok() { echo "cloudflared-units: ok $1"; }
+              bad() { echo "cloudflared-units: FAIL $1"; fail=1; }
+              has_line() { grep -qxF -- "$2" "$1" || bad "$3: missing line '$2'"; }
+              has_text() { grep -qF -- "$2" "$1" || bad "$3: missing '$2'"; }
+              has_prefix() { grep -q -- "^$2" "$1" || bad "$3: no line starting '$2'"; }
+              exec_has() {
+                grep '^ExecStart=' "$1" > "$TMPDIR/exec" || true
+                grep -qF -- "$2" "$TMPDIR/exec" || bad "$3: ExecStart lacks '$2'"
+              }
+              lacks() { if grep -qF -- "$2" "$1"; then bad "$3: contains '$2'"; fi; }
+
+              cfg=/home/nixos/.config/cloudflared
+
+              has_line "$tunnel" "ConditionPathExists=$cfg/tunnel.env" tunnel
+              has_line "$tunnel" "EnvironmentFile=$cfg/tunnel.env" tunnel
+              exec_has "$tunnel" "/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:0 run" tunnel
+              has_line "$tunnel" "Restart=on-failure" tunnel
+              has_prefix "$tunnel" "RestartSec=" tunnel
+              has_line "$tunnel" "WantedBy=default.target" tunnel
+              [ "$fail" -eq 0 ] && ok cloudflared-tunnel
+
+              has_line "$access" "ConditionPathExists=$cfg/client.env" access
+              has_line "$access" "EnvironmentFile=$cfg/client.env" access
+              exec_has "$access" "/bin/cloudflared access tcp --url 127.0.0.1:2223" access
+              has_line "$access" "Restart=on-failure" access
+              has_prefix "$access" "RestartSec=" access
+              has_line "$access" "WantedBy=default.target" access
+              [ "$fail" -eq 0 ] && ok cloudflared-access
+
+              for u in "$tunnel" "$access"; do
+                for s in --token --service-token --hostname 0.0.0.0; do
+                  lacks "$u" "$s" "$(basename "$u")"
+                done
+              done
+              [ "$fail" -eq 0 ] && ok "no secret, hostname or wildcard bind"
+
+              # The user manager's PATH has neither coreutils nor wsl.exe, so a
+              # bare `sleep` here spins in a fail loop instead of holding WSL up.
+              wslexe=/mnt/c/Windows/System32/wsl.exe
+              has_line "$keepalive" "ConditionPathExists=$wslexe" wsl-keepalive
+              grep -q -- "^ExecStart=$wslexe -d [^ ]* --exec /nix/store/[^ ]*/bin/sleep infinity\$" "$keepalive" \
+                || bad "wsl-keepalive: ExecStart is not '$wslexe -d <distro> --exec /nix/store/.../bin/sleep infinity'"
+              has_line "$keepalive" "Restart=always" wsl-keepalive
+              has_prefix "$keepalive" "RestartSec=" wsl-keepalive
+              has_line "$keepalive" "WantedBy=default.target" wsl-keepalive
+              [ "$fail" -eq 0 ] && ok wsl-keepalive
+
+              # mux.lua requires wezterm and cannot be loaded here; these pin the
+              # names the units and the runbook depend on, so a rename trips CI.
+              has_text "$muxLua" "'127.0.0.1:2223'" mux.lua
+              has_text "$muxLua" "'home-mux'" mux.lua
+              has_text "$muxLua" "'known_hosts_wezterm_home'" mux.lua
+              has_text "$keysLua" "mux.attach_home" keybindings.lua
+              [ "$fail" -eq 0 ] && ok "wezterm home-mux wiring"
+
+              if [ "$fail" -ne 0 ]; then
+                exit 1
+              fi
+              touch "$out"
+            '';
 
           # The hook cannot be exercised live from a workspace (~/.claude points at
           # the main checkout), so every behaviour it promises is pinned by a stdin
