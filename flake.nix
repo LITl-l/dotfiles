@@ -76,6 +76,7 @@
             # WSL-specific settings
             dotfiles.llamaCpp.cuda.enable = cuda;
             dotfiles.wezterm.mux.enable = true;
+            dotfiles.cloudflared.enable = true;
             # nvidia-smi ships with the Windows driver, not nixpkgs, so it runs through
             # nix-ld and finds libnvidia-ml.so.1 only via NIX_LD_LIBRARY_PATH, whose
             # system value covers programs.nix-ld.libraries alone. Prepended rather than
@@ -592,6 +593,63 @@
             lua tests/wezterm/agent_state_test.lua wezterm
             touch "$out"
           '';
+
+          # The rendered units, not modules/cloudflared.nix, are what systemd reads:
+          # a grep of the Nix source would keep passing on a commented-out line.
+          # Their properties are the safety contract -- the env file both carries
+          # the secret and decides the role, and no secret, hostname or wildcard
+          # bind may ever reach an argv that `ps` shows.
+          cloudflared-units =
+            let
+              unit = name: self.homeConfigurations."nixos@wsl".config.xdg.configFile."systemd/user/${name}.service".source;
+            in
+            pkgs.runCommand "cloudflared-units"
+              {
+                tunnel = unit "cloudflared-tunnel";
+                access = unit "cloudflared-access";
+              } ''
+              fail=0
+              ok() { echo "cloudflared-units: ok $1"; }
+              bad() { echo "cloudflared-units: FAIL $1"; fail=1; }
+              has_line() { grep -qxF -- "$2" "$1" || bad "$3: missing line '$2'"; }
+              has_text() { grep -qF -- "$2" "$1" || bad "$3: missing '$2'"; }
+              has_prefix() { grep -q -- "^$2" "$1" || bad "$3: no line starting '$2'"; }
+              exec_has() {
+                grep '^ExecStart=' "$1" > "$TMPDIR/exec" || true
+                grep -qF -- "$2" "$TMPDIR/exec" || bad "$3: ExecStart lacks '$2'"
+              }
+              lacks() { if grep -qF -- "$2" "$1"; then bad "$3: contains '$2'"; fi; }
+
+              cfg=/home/nixos/.config/cloudflared
+
+              has_line "$tunnel" "ConditionPathExists=$cfg/tunnel.env" tunnel
+              has_line "$tunnel" "EnvironmentFile=$cfg/tunnel.env" tunnel
+              exec_has "$tunnel" "/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:0 run" tunnel
+              has_line "$tunnel" "Restart=on-failure" tunnel
+              has_prefix "$tunnel" "RestartSec=" tunnel
+              has_line "$tunnel" "WantedBy=default.target" tunnel
+              [ "$fail" -eq 0 ] && ok cloudflared-tunnel
+
+              has_line "$access" "ConditionPathExists=$cfg/client.env" access
+              has_line "$access" "EnvironmentFile=$cfg/client.env" access
+              exec_has "$access" "/bin/cloudflared access tcp --url 127.0.0.1:2223" access
+              has_line "$access" "Restart=on-failure" access
+              has_prefix "$access" "RestartSec=" access
+              has_line "$access" "WantedBy=default.target" access
+              [ "$fail" -eq 0 ] && ok cloudflared-access
+
+              for u in "$tunnel" "$access"; do
+                for s in --token --service-token --hostname 0.0.0.0; do
+                  lacks "$u" "$s" "$(basename "$u")"
+                done
+              done
+              [ "$fail" -eq 0 ] && ok "no secret, hostname or wildcard bind"
+
+              if [ "$fail" -ne 0 ]; then
+                exit 1
+              fi
+              touch "$out"
+            '';
 
           # The hook cannot be exercised live from a workspace (~/.claude points at
           # the main checkout), so every behaviour it promises is pinned by a stdin
