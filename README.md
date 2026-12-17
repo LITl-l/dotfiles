@@ -63,8 +63,41 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.config\wezterm" `
 ```
 
 On `nixos@wsl`, `dotfiles.wezterm.mux.enable` runs a `wezterm-mux-server` user service in
-WSL so panes outlive the GUI; `LEADER+a` attaches to it (one-time setup is in the header of
-`wezterm/mux.lua`). Tabs show Claude agent state; `LEADER+s` opens an agent picker.
+WSL so panes outlive the GUI; `LEADER+a` attaches to it (one-time setup:
+[Local attach (wsl-mux)](#local-attach-wsl-mux)). Tabs show Claude agent state; `LEADER+s`
+opens an agent picker.
+
+### Local attach (wsl-mux)
+
+**When:** once per machine, before the first `LEADER+a`; again only if the key or the sshd
+host key is regenerated.
+
+1. **sshd** — apply `nixos/configuration.nix` (loopback-only, `127.0.0.1:2222`):
+   `sudo cp nixos/configuration.nix /etc/nixos/configuration.nix && sudo nixos-rebuild switch`.
+2. **Key, in PowerShell** — press Enter at both passphrase prompts. Do not pass `-N '""'`:
+   PowerShell 7.3+ passes it through as the literal passphrase `""`.
+
+   ```powershell
+   ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\wezterm_wsl_mux"
+   ```
+
+3. **Register it, in WSL** — machine-local, never committed:
+
+   ```bash
+   install -d -m 700 ~/.ssh
+   cat /mnt/c/Users/<you>/.ssh/wezterm_wsl_mux.pub >> ~/.ssh/authorized_keys
+   chmod 600 ~/.ssh/authorized_keys
+   ```
+
+4. **Seed known_hosts, from WSL** — libssh prompts otherwise, and Windows OpenSSH cannot
+   keyscan this sshd (it lacks the post-quantum KEX). The output is already in the
+   `[127.0.0.1]:2222 ssh-ed25519 …` form:
+
+   ```bash
+   ssh-keyscan -t ed25519 -p 2222 127.0.0.1 > /mnt/c/Users/<you>/.ssh/known_hosts_wezterm_wsl
+   ```
+
+**Use:** `LEADER+a`.
 
 ### Remote attach (home-mux)
 
@@ -83,10 +116,10 @@ each with `install -D -m 600 /dev/null <file>`, fill it in, then start its unit
 `ssh.<domain>` → `ssh://127.0.0.1:2222`; a self-hosted Access application on `ssh.<domain>`;
 a service token; a policy with action Service Auth that includes that token.
 
-**Per Windows client, once:** generate `%USERPROFILE%\.ssh\wezterm_home_mux` (ed25519) and
-append its `.pub` to `~/.ssh/authorized_keys` on the home WSL (mode 600; never committed).
-While `cloudflared-access` is up, seed the known_hosts (libssh prompts otherwise) from the
-laptop's WSL, since Windows OpenSSH lacks the post-quantum KEX this sshd requires:
+**Per Windows client, once:** as in [Local attach (wsl-mux)](#local-attach-wsl-mux) (same
+passphrase pitfall), generate `%USERPROFILE%\.ssh\wezterm_home_mux` and append its `.pub` to
+`~/.ssh/authorized_keys` on the *home* WSL. While `cloudflared-access` is up, seed the
+known_hosts from the laptop's WSL, through the listener port 2223:
 
 ```bash
 ssh-keyscan -t ed25519 -p 2223 127.0.0.1 > /mnt/c/Users/<you>/.ssh/known_hosts_wezterm_home

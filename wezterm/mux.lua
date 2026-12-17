@@ -15,8 +15,8 @@
 -- the attach hangs at "Checking server version" (and WSL2 has no AF_UNIX
 -- interop for a direct socket_path). Windows-only: the mux server itself loads
 -- this file on the Linux side.
--- Its known_hosts file is dedicated and must be seeded once after the sshd
--- exists: wezterm's libssh ignores StrictHostKeyChecking=no and prompts.
+-- Its known_hosts file is dedicated and seeded once (README, "Local attach
+-- (wsl-mux)"): wezterm's libssh ignores StrictHostKeyChecking=no and prompts.
 --
 -- home-mux -- the home machine's mux from another network, through the local
 -- cloudflared-access listener (modules/cloudflared.nix) via WSL localhost
