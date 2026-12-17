@@ -627,6 +627,8 @@
                 tunnel = unit "cloudflared-tunnel";
                 access = unit "cloudflared-access";
                 keepalive = unit "wsl-keepalive";
+                muxLua = ./wezterm/mux.lua;
+                keysLua = ./wezterm/keybindings.lua;
               } ''
               fail=0
               ok() { echo "cloudflared-units: ok $1"; }
@@ -675,6 +677,14 @@
               has_prefix "$keepalive" "RestartSec=" wsl-keepalive
               has_line "$keepalive" "WantedBy=default.target" wsl-keepalive
               [ "$fail" -eq 0 ] && ok wsl-keepalive
+
+              # mux.lua requires wezterm and cannot be loaded here; these pin the
+              # names the units and the runbook depend on, so a rename trips CI.
+              has_text "$muxLua" "'127.0.0.1:2223'" mux.lua
+              has_text "$muxLua" "'home-mux'" mux.lua
+              has_text "$muxLua" "'known_hosts_wezterm_home'" mux.lua
+              has_text "$keysLua" "mux.attach_home" keybindings.lua
+              [ "$fail" -eq 0 ] && ok "wezterm home-mux wiring"
 
               if [ "$fail" -ne 0 ]; then
                 exit 1

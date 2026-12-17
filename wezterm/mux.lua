@@ -17,10 +17,20 @@
 -- this file on the Linux side.
 -- Its known_hosts file is dedicated and must be seeded once after the sshd
 -- exists: wezterm's libssh ignores StrictHostKeyChecking=no and prompts.
+--
+-- home-mux -- the home machine's mux from another network, through the local
+-- cloudflared-access listener (modules/cloudflared.nix) via WSL localhost
+-- forwarding. Not a ProxyCommand running cloudflared: Windows children get the
+-- same socketpair stdio that breaks the wsl-mux proxy above. Its known_hosts
+-- is dedicated for the same reason as wsl-mux's and seeded once (README). The
+-- version check compares against the LOCAL WSL pin, not the home one. The port
+-- probe only proves the listener is up: cloudflared binds it before reaching
+-- the edge, so a bad hostname or token still surfaces as an ssh error.
 
 local wezterm = require 'wezterm'
 local platform = require 'platform'
 local mux_version = require 'mux_version'
+local port_probe = require 'port_probe'
 
 local M = {}
 
@@ -34,6 +44,12 @@ local WSL_SSH_ADDRESS = '127.0.0.1:2222'
 local WSL_SSH_USER = 'nixos'
 local WSL_SSH_KEY = 'wezterm_wsl_mux'
 local WSL_KNOWN_HOSTS = 'known_hosts_wezterm_wsl'
+
+local HOME_DOMAIN = 'home-mux'
+local HOME_SSH_ADDRESS = '127.0.0.1:2223'
+local HOME_SSH_KEY = 'wezterm_home_mux'
+local HOME_KNOWN_HOSTS = 'known_hosts_wezterm_home'
+local HOME_PORT_WAIT_MS = 10000
 
 -- Toasts when the mux server was not built from the GUI's commit, or when its
 -- version cannot be read at all: an unreadable version is not a pass.
@@ -56,6 +72,21 @@ function M.check_version(window)
     msg = string.format('mux version unknown: %s', detail:sub(1, 80))
   end
   window:toast_notification('WezTerm mux', msg, nil, 8000)
+end
+
+-- The version check comes first because it also boots a cold WSL, which starts
+-- cloudflared-access; the bounded probe then covers the seconds that takes.
+function M.attach_home(window, pane)
+  M.check_version(window)
+  local argv = port_probe.argv(HOME_SSH_ADDRESS, HOME_PORT_WAIT_MS)
+  local ok = argv ~= nil and wezterm.run_child_process(argv)
+  if ok then
+    window:perform_action(wezterm.action.AttachDomain(HOME_DOMAIN), pane)
+    return
+  end
+  window:toast_notification('WezTerm mux',
+    'home-mux: nothing listening on 127.0.0.1:2223 after 10s; check cloudflared-access in WSL (README: Remote attach)',
+    nil, 8000)
 end
 
 function M.apply(config)
@@ -94,14 +125,34 @@ function M.apply(config)
       domain = { DomainName = WSL_DOMAIN },
     })
 
-    -- LEADER+a checks before attaching; this catches an attach made from the
-    -- launcher or launch menu instead. Once per GUI process.
+    table.insert(config.ssh_domains, {
+      name                = HOME_DOMAIN,
+      remote_address      = HOME_SSH_ADDRESS,
+      username            = WSL_SSH_USER,
+      multiplexing        = 'WezTerm',
+      assume_shell        = 'Posix',
+      remote_wezterm_path = WSL_PROFILE_BIN .. 'wezterm',
+      ssh_option          = {
+        identityfile       = ssh_dir .. HOME_SSH_KEY,
+        userknownhostsfile = ssh_dir .. HOME_KNOWN_HOSTS,
+      },
+    })
+
+    table.insert(config.launch_menu, {
+      label  = 'Attach: ' .. HOME_DOMAIN,
+      domain = { DomainName = HOME_DOMAIN },
+    })
+
+    -- LEADER+a / LEADER+SHIFT+a check before attaching; this catches an attach
+    -- made from the launcher or launch menu instead. Once per GUI process and
+    -- domain.
     wezterm.on('update-status', function(window, pane)
-      if wezterm.GLOBAL.wsl_mux_version_checked then
-        return
-      end
-      if pane:get_domain_name() == WSL_DOMAIN then
+      local domain = pane:get_domain_name()
+      if domain == WSL_DOMAIN and not wezterm.GLOBAL.wsl_mux_version_checked then
         wezterm.GLOBAL.wsl_mux_version_checked = true
+        M.check_version(window)
+      elseif domain == HOME_DOMAIN and not wezterm.GLOBAL.home_mux_version_checked then
+        wezterm.GLOBAL.home_mux_version_checked = true
         M.check_version(window)
       end
     end)
@@ -110,5 +161,6 @@ end
 
 M.name = MUX_NAME
 M.wsl_domain = WSL_DOMAIN
+M.home_domain = HOME_DOMAIN
 
 return M

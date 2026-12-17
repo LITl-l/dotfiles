@@ -174,6 +174,14 @@ function M.apply(config)
         window:perform_action(wezterm.action.AttachDomain(mux.wsl_domain), pane)
       end),
     })
+    -- Attach to the home machine's mux through cloudflared-access.
+    table.insert(config.keys, {
+      key = 'a',
+      mods = 'LEADER|SHIFT',
+      action = wezterm.action_callback(function(window, pane)
+        mux.attach_home(window, pane)
+      end),
+    })
   end
 end
 
