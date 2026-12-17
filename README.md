@@ -83,13 +83,13 @@ each with `install -D -m 600 /dev/null <file>`, fill it in, then start its unit
 `ssh.<domain>` → `ssh://127.0.0.1:2222`; a self-hosted Access application on `ssh.<domain>`;
 a service token; a policy with action Service Auth that includes that token.
 
-**Per Windows client, once:** generate `%USERPROFILE%\.ssh\wezterm_home_mux` (ed25519); add
-its `.pub` to `users.users.nixos.openssh.authorizedKeys.keys` in `nixos/configuration.nix`
-and redeploy it by hand. While `cloudflared-access` is up, seed the known_hosts from
-PowerShell (libssh prompts otherwise; ASCII because PowerShell 5.1's `>` writes UTF-16):
+**Per Windows client, once:** generate `%USERPROFILE%\.ssh\wezterm_home_mux` (ed25519) and
+append its `.pub` to `~/.ssh/authorized_keys` on the home WSL (mode 600; never committed).
+While `cloudflared-access` is up, seed the known_hosts (libssh prompts otherwise) from the
+laptop's WSL, since Windows OpenSSH lacks the post-quantum KEX this sshd requires:
 
-```powershell
-ssh-keyscan -p 2223 127.0.0.1 | Out-File -Encoding ascii "$env:USERPROFILE\.ssh\known_hosts_wezterm_home"
+```bash
+ssh-keyscan -t ed25519 -p 2223 127.0.0.1 > /mnt/c/Users/<you>/.ssh/known_hosts_wezterm_home
 ```
 
 **Use:** `LEADER+SHIFT+a`. The version check compares the GUI against the *local* WSL pin, so

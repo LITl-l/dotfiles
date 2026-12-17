@@ -32,8 +32,10 @@
   ];
 
   # sshd for the Windows WezTerm GUI's `wsl-mux` ssh domain; wezterm/mux.lua
-  # records why not wsl.exe. Loopback-only on a non-default port; widening
-  # listenAddress is the one change remote access would need.
+  # records why not wsl.exe. Loopback-only on a non-default port, on purpose:
+  # remote attach reaches it through the Cloudflare tunnel, never by widening
+  # listenAddress. Client keys live
+  # in the machine-local ~/.ssh/authorized_keys, never in this repo.
   # PAM stays on: pam_systemd sets XDG_RUNTIME_DIR, which `wezterm cli proxy`
   # needs to find the mux socket.
   services.openssh =
@@ -58,11 +60,6 @@
         AllowUsers = [ "nixos" ];
       };
     };
-
-  # Private half: C:\Users\lith\.ssh\wezterm_wsl_mux on the Windows host.
-  users.users.nixos.openssh.authorizedKeys.keys = [
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxfMv2s1LqZsZD7xUargADXAvAkovZ+8aYPHvz52V4x wezterm-wsl-mux"
-  ];
 
   # nix-ld: run unpatched dynamic binaries on NixOS
   programs.nix-ld.enable = true;
