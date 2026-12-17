@@ -77,6 +77,7 @@
             dotfiles.llamaCpp.cuda.enable = cuda;
             dotfiles.wezterm.mux.enable = true;
             dotfiles.cloudflared.enable = true;
+            dotfiles.wslKeepalive.enable = true;
             # nvidia-smi ships with the Windows driver, not nixpkgs, so it runs through
             # nix-ld and finds libnvidia-ml.so.1 only via NIX_LD_LIBRARY_PATH, whose
             # system value covers programs.nix-ld.libraries alone. Prepended rather than
@@ -607,6 +608,7 @@
               {
                 tunnel = unit "cloudflared-tunnel";
                 access = unit "cloudflared-access";
+                keepalive = unit "wsl-keepalive";
               } ''
               fail=0
               ok() { echo "cloudflared-units: ok $1"; }
@@ -644,6 +646,17 @@
                 done
               done
               [ "$fail" -eq 0 ] && ok "no secret, hostname or wildcard bind"
+
+              # The user manager's PATH has neither coreutils nor wsl.exe, so a
+              # bare `sleep` here spins in a fail loop instead of holding WSL up.
+              wslexe=/mnt/c/Windows/System32/wsl.exe
+              has_line "$keepalive" "ConditionPathExists=$wslexe" wsl-keepalive
+              grep -q -- "^ExecStart=$wslexe -d [^ ]* --exec /nix/store/[^ ]*/bin/sleep infinity\$" "$keepalive" \
+                || bad "wsl-keepalive: ExecStart is not '$wslexe -d <distro> --exec /nix/store/.../bin/sleep infinity'"
+              has_line "$keepalive" "Restart=always" wsl-keepalive
+              has_prefix "$keepalive" "RestartSec=" wsl-keepalive
+              has_line "$keepalive" "WantedBy=default.target" wsl-keepalive
+              [ "$fail" -eq 0 ] && ok wsl-keepalive
 
               if [ "$fail" -ne 0 ]; then
                 exit 1
