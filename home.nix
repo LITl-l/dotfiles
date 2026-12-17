@@ -63,8 +63,8 @@ in
   # Claude Code's Linux Bash sandbox only; macOS sandboxes via Seatbelt and needs neither.
   # Spliced here, not appended, so the Linux package order stays unchanged.
   ++ lib.optionals pkgs.stdenv.isLinux [
-    bubblewrap # Claude Code's Bash sandbox runs the first `bwrap` on PATH (autonomy bench P0)
-    socat # Claude Code's Bash sandbox runs the first `socat` on PATH for its network proxy (autonomy bench P0)
+    bubblewrap # Claude Code's Bash sandbox runs the first `bwrap` on PATH
+    socat # Claude Code's Bash sandbox runs the first `socat` on PATH for its network proxy
   ]
   ++ [
     # Containers
