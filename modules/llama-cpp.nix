@@ -3,20 +3,32 @@
 let
   cfg = config.dotfiles.llamaCpp;
 
-  # Prism ML Bonsai 2.5 27B ternary quant. llama-server's -hf flag lazily
-  # downloads the GGUF into the Hugging Face cache on first launch and reuses
-  # it thereafter, so we don't need a Nix-managed weights derivation.
+  # Prism ML Bonsai 2.5 27B ternary quant, and an abliterated edit of it.
+  # llama-server lazily downloads a GGUF into the Hugging Face cache on first
+  # load and reuses it thereafter, so we don't need Nix-managed weights
+  # derivations.
   #
-  # The file is named rather than picked by quant tag: the repo also carries
+  # The files are named rather than picked by quant tag: the repos also carry
   # Q2_0-mtp, PQ2_0 and PTQ1_0 variants, and the P* ones only load in
   # PrismML's llama.cpp fork. Plain Q2_0 needs upstream llama.cpp >= b11556;
   # older builds load it and emit garbage.
-  hfRepo = "prism-ml/Ternary-Bonsai-2.5-27B-gguf";
-  hfFile = "Ternary-Bonsai-2.5-27B-Q2_0.gguf";
+  #
+  # modules/pi.nix advertises these ids to pi; change both together.
+  modelsPreset = pkgs.writeText "llama-models.ini" (lib.generators.toINI { } {
+    "bonsai-2.5-27b" = {
+      hf-repo = "prism-ml/Ternary-Bonsai-2.5-27B-gguf";
+      hf-file = "Ternary-Bonsai-2.5-27B-Q2_0.gguf";
+      # Pi's default model: load it at boot, not on pi's first request.
+      load-on-startup = true;
+    };
+    "bonsai-2.5-27b-uncensored" = {
+      hf-repo = "OS-Software/Ternary-Bonsai-2.5-27B-Uncensored-Heretic-GGUF";
+      hf-file = "Ternary-Bonsai-2.5-27B-Uncensored-Heretic-Q2_0.gguf";
+    };
+  });
   host = "127.0.0.1";
   port = 8080;
-  # modules/pi.nix advertises this id and window to pi; change both together.
-  alias = "bonsai-2.5-27b";
+  # modules/pi.nix advertises this window to pi; change both together.
   contextSize = 65536;
   # The CPU build prefilled pi's ~11K-token first request at ~12 tok/s, about
   # 16 minutes before the first token. The CUDA build substitutes from
@@ -48,11 +60,16 @@ in
       Type = "simple";
       ExecStart = lib.concatStringsSep " " [
         "${llamaCpp}/bin/llama-server"
-        "--hf-repo ${hfRepo}"
-        "--hf-file ${hfFile}"
+        "--models-preset ${modelsPreset}"
+        # Each model needs about 10 GB of VRAM, so a second one cannot sit
+        # beside the first; switching unloads the old one instead.
+        "--models-max 1"
         "--no-mmproj"
         "--host ${host}"
         "--port ${toString port}"
+        # Router mode can download and delete models over HTTP. Under the default
+        # origin policy (*) any web page open in a browser could drive that.
+        "--cors-origins localhost"
         # -c 0 means the model's 262K maximum, whose KV cache cannot sit
         # beside the 7 GB weights in the 16 GB of VRAM. One slot so pi gets the
         # whole window instead of a 1/N share.
@@ -73,7 +90,6 @@ in
         "--top-p 0.95"
         "--top-k 20"
         "--min-p 0"
-        "--alias ${alias}"
       ];
       # WSL2 exposes the Windows NVIDIA driver's libcuda here, not in
       # /run/opengl-driver/lib where nixpkgs' CUDA builds look for it.
