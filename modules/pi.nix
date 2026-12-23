@@ -86,8 +86,8 @@ in
   #   1. Bump the OpenAI Codex GPT-5.4/GPT-5.5 context window from pi's default
   #      272K to the experimental 1M-token window.
   #   2. Register a `local-llama` provider that points at the llama-server user
-  #      service (see modules/llama-cpp.nix) serving Bonsai 2.5 27B as an
-  #      OpenAI-compatible endpoint on 127.0.0.1:8080, on hosts that run it.
+  #      service (see modules/llama-cpp.nix) serving the Bonsai 2.5 27B models
+  #      as an OpenAI-compatible endpoint on 127.0.0.1:8080, on hosts that run it.
   # Existing custom providers or model settings are preserved.
   home.activation.setPiCodexContextWindow = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         models="$HOME/.pi/agent/models.json"
@@ -136,7 +136,7 @@ in
       };
     }
 
-    // Nix owns the Bonsai entry, so it is rewritten whole; the pre-2.5
+    // Nix owns the Bonsai entries, so they are rewritten whole; the pre-2.5
     // bonsai-27b entry is dropped because llama-server no longer serves it.
     // Other models a user added to local-llama are kept.
     const bonsai = {
@@ -167,17 +167,22 @@ in
         },
       },
     };
+    const bonsaiModels = [
+      bonsai,
+      { ...bonsai, id: "bonsai-2.5-27b-uncensored", name: "Bonsai 2.5 27B Uncensored (local)" },
+    ];
+    const ownedIds = new Set(["bonsai-27b", ...bonsaiModels.map((m) => m.id)]);
     if (process.env.LOCAL_LLAMA === "1") {
       const existingLocal = config.providers["local-llama"];
       const localBase = (existingLocal && typeof existingLocal === "object" && !Array.isArray(existingLocal)) ? existingLocal : {};
       const existingModels = Array.isArray(localBase.models) ? localBase.models : [];
-      const otherModels = existingModels.filter((m) => !(m && typeof m === "object" && (m.id === "bonsai-27b" || m.id === bonsai.id)));
+      const otherModels = existingModels.filter((m) => !(m && typeof m === "object" && ownedIds.has(m.id)));
       config.providers["local-llama"] = {
         ...localBase,
         api: "openai-completions",
         apiKey: "local",
         baseUrl: "http://127.0.0.1:8080/v1",
-        models: [...otherModels, bonsai],
+        models: [...otherModels, ...bonsaiModels],
       };
     }
 
