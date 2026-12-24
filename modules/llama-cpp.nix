@@ -8,22 +8,20 @@ let
   # load and reuses it thereafter, so we don't need Nix-managed weights
   # derivations.
   #
-  # The files are named rather than picked by quant tag: the repos also carry
-  # Q2_0-mtp, PQ2_0 and PTQ1_0 variants, and the P* ones only load in
-  # PrismML's llama.cpp fork. Plain Q2_0 needs upstream llama.cpp >= b11556;
-  # older builds load it and emit garbage.
+  # The files are named rather than picked by quant tag: the repos carry several
+  # variants of each quant, and only PrismML's fork runs the P* ones on CUDA.
   #
   # modules/pi.nix advertises these ids to pi; change both together.
   modelsPreset = pkgs.writeText "llama-models.ini" (lib.generators.toINI { } {
     "bonsai-2.5-27b" = {
       hf-repo = "prism-ml/Ternary-Bonsai-2.5-27B-gguf";
-      hf-file = "Ternary-Bonsai-2.5-27B-Q2_0.gguf";
+      hf-file = "Ternary-Bonsai-2.5-27B-${engine.quant}.gguf";
       # Pi's default model: load it at boot, not on pi's first request.
       load-on-startup = true;
     };
     "bonsai-2.5-27b-uncensored" = {
       hf-repo = "OS-Software/Ternary-Bonsai-2.5-27B-Uncensored-Heretic-GGUF";
-      hf-file = "Ternary-Bonsai-2.5-27B-Uncensored-Heretic-Q2_0.gguf";
+      hf-file = "Ternary-Bonsai-2.5-27B-Uncensored-Heretic-${engine.quant}.gguf";
     };
   });
   host = "127.0.0.1";
@@ -31,15 +29,32 @@ let
   # modules/pi.nix advertises this window to pi; change both together.
   contextSize = 65536;
   # The CPU build prefilled pi's ~11K-token first request at ~12 tok/s, about
-  # 16 minutes before the first token. The CUDA build substitutes from
-  # cache.nixos-cuda.org (nixos/configuration.nix) instead of compiling, but
-  # only on a host that opts in: elsewhere it would put the CUDA toolkit in the
-  # closure of a machine with no GPU to use it.
-  llamaCpp = if cfg.cuda.enable then pkgs.llama-cpp.override { cudaSupport = true; } else pkgs.llama-cpp;
+  # 16 minutes before the first token. CUDA is still opt-in: elsewhere it would
+  # put the CUDA libraries in the closure of a machine with no GPU to use them.
+  engine =
+    if cfg.cuda.enable then {
+      # PrismML's fork, because upstream has no CUDA kernels for PTQ1_0. With
+      # the MTP draft head it generates 1.5-2.5x as fast as Q2_0 on upstream.
+      # Return to pkgs.llama-cpp with cudaSupport once nixpkgs ships
+      # https://github.com/ggml-org/llama.cpp/pull/29676 (open as of 2026-12-24).
+      package = pkgs.callPackage ../pkgs/llama-cpp-prism.nix { };
+      quant = "PTQ1_0-mtp";
+      flags = [
+        "--spec-type draft-mtp"
+        "--spec-draft-n-min 0"
+        "--spec-draft-n-max 3"
+        "--spec-draft-p-min 0.1"
+      ];
+    } else {
+      package = pkgs.llama-cpp;
+      # Needs upstream llama.cpp >= b11556; older builds load it and emit garbage.
+      quant = "Q2_0";
+      flags = [ ];
+    };
 in
 {
   options.dotfiles.llamaCpp.cuda.enable = lib.mkEnableOption
-    "the CUDA llama.cpp build for llama-server, loading libcuda from the WSL2 driver";
+    "PrismML's CUDA llama.cpp build for llama-server, loading libcuda from the WSL2 driver";
 
   # Local Bonsai 2.5 27B inference exposed as an OpenAI-compatible endpoint at
   # http://127.0.0.1:8080/v1. Pi's local-llama provider (see modules/pi.nix)
@@ -58,10 +73,10 @@ in
 
     Service = {
       Type = "simple";
-      ExecStart = lib.concatStringsSep " " [
-        "${llamaCpp}/bin/llama-server"
+      ExecStart = lib.concatStringsSep " " ([
+        "${engine.package}/bin/llama-server"
         "--models-preset ${modelsPreset}"
-        # Each model needs about 10 GB of VRAM, so a second one cannot sit
+        # Each model needs 9 to 12 GB of VRAM, so a second one cannot sit
         # beside the first; switching unloads the old one instead.
         "--models-max 1"
         "--no-mmproj"
@@ -71,7 +86,7 @@ in
         # origin policy (*) any web page open in a browser could drive that.
         "--cors-origins localhost"
         # -c 0 means the model's 262K maximum, whose KV cache cannot sit
-        # beside the 7 GB weights in the 16 GB of VRAM. One slot so pi gets the
+        # beside the weights in the 16 GB of VRAM. One slot so pi gets the
         # whole window instead of a 1/N share.
         "-c ${toString contextSize}"
         "-np 1"
@@ -90,11 +105,21 @@ in
         "--top-p 0.95"
         "--top-k 20"
         "--min-p 0"
+      ] ++ engine.flags);
+      Environment = lib.mkIf cfg.cuda.enable [
+        # WSL2 exposes the Windows NVIDIA driver's libcuda here, which is on no
+        # default search path. Without it the CUDA backend does not load and the
+        # model runs on the CPU.
+        "LD_LIBRARY_PATH=/usr/lib/wsl/lib"
+        # Not a secret: it stands in for the 403 upstream gives a foreign
+        # origin, where the fork only omits the CORS header and still serves the
+        # request. A web page cannot send Authorization without a preflight, and
+        # that missing header makes the browser refuse it. Not --api-key: the
+        # router strips that from its per-model children, which would then serve
+        # inference without a key on a random loopback port. Goes away with the
+        # fork. modules/pi.nix sends this key; change both together.
+        "LLAMA_API_KEY=local"
       ];
-      # WSL2 exposes the Windows NVIDIA driver's libcuda here, not in
-      # /run/opengl-driver/lib where nixpkgs' CUDA builds look for it.
-      # Without it the CUDA backend finds no device and runs on the CPU.
-      Environment = lib.mkIf cfg.cuda.enable [ "LD_LIBRARY_PATH=/usr/lib/wsl/lib" ];
       Restart = "on-failure";
       RestartSec = 5;
     };
