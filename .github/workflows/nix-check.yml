@@ -272,9 +272,9 @@ jobs:
           sudo mkdir -p /home/nixos/.config/dotfiles/claude
           sudo cp -r claude/* /home/nixos/.config/dotfiles/claude/
 
-      # nixos@wsl serves llama.cpp with cudaSupport. CUDA is unfree, so
-      # cache.nixos.org never has it and this job would compile it from source;
-      # the same cache nixos/configuration.nix trusts on the host serves it.
+      # nixos@wsl links llama.cpp against the CUDA libraries. CUDA is unfree, so
+      # cache.nixos.org never has them and this job would repackage them itself;
+      # the same cache nixos/configuration.nix trusts on the host serves them.
       # Only this job builds that closure -- the flake's checks do not.
       #
       # The cache is named here, not in extra_nix_config: `cachix use` above
