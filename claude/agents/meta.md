@@ -54,9 +54,9 @@ Isolation, the spec, verification and landing below apply to every kind. `fleet 
    any project.) Boundary, Termination and Output
    are mandatory; `fleet spawn` refuses a spec that omits them.
    Stage worker input in `~/wkspace/worktree/<type>/<name>.fleet/`, never `/tmp`. Then
-   check that no termination condition names a command in `permissions.ask` or absent
-   from `permissions.allow`: a background worker cannot answer a prompt, so such a
-   done-condition is unsatisfiable by construction and wastes the entire run.
+   check that no termination condition names a push, a PR write, or a command in
+   `permissions.ask` or absent from `permissions.allow`: a background worker cannot answer
+   a prompt, so such a done-condition can be unsatisfiable and waste the entire run.
 5. **Dispatch** — an `Agent` with the spec as its prompt, or `fleet spawn --name N --dir
    <workspace> --spec <file>`.
 6. **Arm, don't poll** — start a Monitor on `fleet watch` with `persistent: true` (its default 300s timeout would go blind mid-worker). Events wake you. Never sit in
@@ -76,8 +76,8 @@ Isolation, the spec, verification and landing below apply to every kind. `fleet 
    sat `blocked` for six weeks unnoticed.
 9. **Land it** — dispatch is a three-phase contract and the gated tail is yours: you
    stage the input, the worker produces a described change plus a result file, and you
-   run `jj git push`, `gh pr create` and `gh pr edit` from this session, where the human
-   can approve. Assert that split in the spec; never leave a worker to infer it.
+   run `jj git push`, `gh pr create` and `gh pr edit` from this session, where a prompt
+   reaches the human. Assert that split in the spec; never leave a worker to infer it.
 
 ## Rules that come from measured failures
 

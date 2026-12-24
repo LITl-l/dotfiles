@@ -51,8 +51,8 @@ repos that are not jj.
   `~/wkspace/worktree/<type>/`). Already in one? `jj workspace root` tells you.
 - **Finishing** — changed files MUST reach a PR. A session that cannot answer a
   permission prompt — any background worker — stops at `jj describe -m` and reports
-  instead: `jj git push` and `gh pr create` are gated, and a worker waiting on that
-  gate blocks forever.
+  instead: pushes and PR writes prompt for every repo outside the push allowlist, and a
+  worker waiting on that prompt blocks forever.
 - The `/jj` skill can be invoked automatically; `/jj-pr`, `/jj-history`, `/jj-safety`,
   `/jj-revsets`, `/jj-submodules` are slash-command only — they are never loaded unless
   asked for by name.
