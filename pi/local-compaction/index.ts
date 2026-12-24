@@ -6,12 +6,10 @@
  * the local model that spends minutes of reasoning on a summary. Prompts, cut
  * point, file lists and previous-summary merging all stay pi's own.
  */
-import { compact, getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { compact } from "@earendil-works/pi-coding-agent";
 
 import { carryFileLists, compactWithLowThinking, shouldLowerThinking } from "./core.ts";
-
-// What pi passes when httpIdleTimeoutMs is 0, its "no timeout" value.
-const NO_TIMEOUT_MS = 2147483647;
+import { readSummarySettings } from "./settings.ts";
 
 export default function localCompactionExtension(pi) {
   pi.on("session_before_compact", async (event, ctx) => {
@@ -25,7 +23,7 @@ export default function localCompactionExtension(pi) {
 
     let settings;
     try {
-      settings = readSettings(ctx);
+      settings = readSummarySettings(ctx);
     } catch (error) {
       onFallback(error instanceof Error ? error.message : String(error));
       return;
@@ -36,22 +34,9 @@ export default function localCompactionExtension(pi) {
       event,
       model: ctx.model,
       streamSimple: (model, context, options) => ctx.modelRegistry.streamSimple(model, context, options),
-      ...settings,
+      requestOptions: settings.requestOptions,
+      retry: settings.retry,
       onFallback,
     });
   });
-}
-
-// The context does not expose the session's settings, so read the same files.
-function readSettings(ctx) {
-  const settings = SettingsManager.create(ctx.cwd, getAgentDir(), { projectTrusted: ctx.isProjectTrusted() });
-  const provider = settings.getProviderRetrySettings();
-  return {
-    retry: settings.getRetrySettings(),
-    requestOptions: {
-      timeoutMs: provider.timeoutMs ?? (settings.getHttpIdleTimeoutMs() || NO_TIMEOUT_MS),
-      maxRetries: provider.maxRetries,
-      maxRetryDelayMs: provider.maxRetryDelayMs,
-    },
-  };
 }

@@ -1,14 +1,13 @@
 { pkgs, lib, ... }:
 
 let
-  # Tests stay in the repo; only the files pi loads are linked.
-  piExtensionDir = name: lib.fileset.toSource {
-    root = ../pi + "/${name}";
-    fileset = lib.fileset.unions [
-      (../pi + "/${name}/index.ts")
-      (../pi + "/${name}/core.ts")
-    ];
+  # Tests stay in the repo; only the files pi loads are linked. One source for
+  # all extensions, because handoff imports from its neighbours.
+  piExtensions = lib.fileset.toSource {
+    root = ../pi;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "ts" && !lib.hasSuffix ".test.ts" file.name) ../pi;
   };
+  piExtensionDir = name: "${piExtensions}/${name}";
 
   # llama-server only runs where modules/llama-cpp.nix enables it; elsewhere
   # pi keeps the user's own default and gets no provider pointing at nothing.
@@ -35,6 +34,7 @@ in
     (builtins.readFile ../pi/assistant-insight/index.ts);
   home.file.".pi/agent/extensions/assistant-insight/core.ts".source = ../pi/assistant-insight/core.ts;
   home.file.".pi/agent/extensions/goal" = { source = piExtensionDir "goal"; recursive = true; };
+  home.file.".pi/agent/extensions/handoff" = { source = piExtensionDir "handoff"; recursive = true; };
   home.file.".pi/agent/extensions/auto-model-router" = { source = piExtensionDir "auto-model-router"; recursive = true; };
   home.file.".pi/agent/extensions/subagents" = { source = piExtensionDir "subagents"; recursive = true; };
   home.file.".pi/agent/extensions/local-compaction" = { source = piExtensionDir "local-compaction"; recursive = true; };
