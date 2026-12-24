@@ -45,6 +45,37 @@ Any edit to a local plugin must raise its `plugin.json` version, or `claude plug
 keeps serving the cached copy; `nix flake check` (`scripts/plugin-version-check`) fails
 a change that does not.
 
+## Push allowlist
+
+`gh-api-write-guard.sh` prompts before every push and pull request write, except to repos
+you list per `gh` account in `~/.config/git/config.local` (machine-local, not in this repo):
+
+```ini
+[agentPush "LITl-l"]
+	allow = github.com/LITl-l/*
+	allow = github.com/some-org/one-repo
+```
+
+Edit the file yourself; Claude is made to ask. It is read on every call, so no restart is
+needed. The section name is the login that `gh auth status` shows as active. `*` stands for
+one path part, or a piece of one. Entries in a repo's own `.git/config` do not count.
+
+These prompt for listed repos too:
+
+- merging, force pushes with git, deleting a remote branch, tags, and any push that updates
+  the default branch or may do so
+- remotes that log in with something other than the active `gh` account: SSH, `GH_TOKEN`, a
+  token in the URL, another credential helper
+- any form the hook does not know. It knows these, also chained with everyday commands and
+  after a leading `cd DIR`:
+  - `git push [-u] REMOTE BRANCH`
+  - `jj git push -b BOOKMARK`
+  - `gh pr create|edit|comment|ready|close|reopen -R OWNER/REPO`
+  - `gh api repos/OWNER/REPO/...` for pull requests and their comments
+
+Every prompt says why it asks, with the repo and account once they are known. To check a
+command without running it, pipe hook JSON into the script, as `tests/claude/push_guard_test.sh` does.
+
 ## MCP Servers
 
 MCP servers live in `~/.claude.json` at user scope, managed with `claude mcp`, not

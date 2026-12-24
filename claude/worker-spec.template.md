@@ -72,8 +72,9 @@ exists with given content, a test that passes. Not "when the feature feels compl
 
 Never make a gated action the done-condition: a background worker has no human to answer
 a permission prompt and will block forever. A command gates by matching `permissions.ask`
-(`jj git push`, `git push`, `gh pr create`, `gh pr merge`, `nix flake update`), by matching
-no `allow` pattern at all (`gh pr edit`), by touching a path outside the session's
+(`nix flake update`), by the push guard hook (`jj git push`, `git push`, `gh pr create` and
+other PR writes outside the push allowlist, `gh pr merge` always), by matching no `allow`
+pattern at all (`gh pr edit`), by touching a path outside the session's
 directories (cwd + `additionalDirectories`), or by a shape the matcher rejects although
 its name is allowlisted — see Boundary. Widening the allowlist is not the fix: the gate
 exists so a human approves pushes. Stop the worker at "change described with `jj describe

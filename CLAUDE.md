@@ -57,7 +57,7 @@ fleet spawn --name N --dir PATH --spec FILE
 - Run `fleet ls` bare, never scoped to the project dir.
 - Depth 2 only: orchestrator → workers → their own `Agent`.
 - A spec without Boundary, Termination and Output is not dispatchable.
-- No gated action (push, PR, anything that prompts) in a worker's termination condition;
+- No push, PR or other action that can prompt in a worker's termination condition;
   workers stop at `jj describe -m` + result file, the orchestrator lands it.
 - Stage worker files in `~/wkspace/worktree/<type>/<name>.fleet/`, beside its jj workspace
   (jj snapshots files inside it); never `/tmp`, never loose in the `~/wkspace` root.

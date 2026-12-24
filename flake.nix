@@ -891,6 +891,21 @@
             touch "$out"
           '';
 
+          # claude/gh-api-write-guard.sh is the only gate left on pushes and GitHub
+          # writes, and its silence means "go ahead", so a hole in it looks like a pass.
+          # Real git and jj, because what a remote or bookmark resolves to is their answer.
+          push-guard-selftest = pkgs.runCommand "push-guard-selftest"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.bash pkgs.jq pkgs.coreutils pkgs.git pkgs.jujutsu ];
+            } ''
+            cp -R "$src" source
+            cd source
+
+            bash tests/claude/push_guard_test.sh claude/gh-api-write-guard.sh claude/settings.json
+            touch "$out"
+          '';
+
           # ~2,700 lines of bash run real work here -- the fleet control plane, two
           # measurement tools whose output is committed, and nine hook scripts that
           # gate every tool call -- and none of it was analysed. The bug this found on

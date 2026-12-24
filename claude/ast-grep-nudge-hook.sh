@@ -7,8 +7,7 @@
 #
 # MATCHER HISTORY: this hook used matcher `Grep` and fired ZERO times in 8 weeks —
 # native Grep/Glob tool calls are 0 corpus-wide, because all search work goes
-# through Bash. Retargeted to Bash with an `if:` command filter (the pattern
-# gh-api-write-guard.sh uses).
+# through Bash. Retargeted to Bash with an `if:` command filter.
 #
 # Retargeting alone would make it fire on all 713 leading grep/rg calls in the
 # corpus, which is the chatty-nudge failure this whole change set exists to avoid.
