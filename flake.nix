@@ -433,6 +433,19 @@
             touch "$out"
           '';
 
+          pi-handoff-tests = pkgs.runCommand "pi-handoff-tests"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.nodejs ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+            ln -s "${pkgs.pi-coding-agent}/lib/node_modules" node_modules
+            node --test pi/handoff/core.test.ts pi/handoff/store.test.ts pi/handoff/index.test.ts
+            touch "$out"
+          '';
+
           pi-local-compaction-tests = pkgs.runCommand "pi-local-compaction-tests"
             {
               src = self;
