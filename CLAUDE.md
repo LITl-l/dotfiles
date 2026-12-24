@@ -33,9 +33,11 @@ This repo is `LITl-l/dotfiles` on GitHub — use that for every `gh` command.
 ## Meta-Agent Orchestration
 
 Parallel or long work: one interactive orchestrator, disposable workers each in its own jj
-workspace. Short tasks go to a plain `claude` session or an in-process `Agent`. The loop and
-the reasons behind every rule below are in `claude/agents/meta.md`; what a worker may run is
-in `claude/worker-spec.template.md`.
+workspace. Short tasks go to a plain `claude` session. Workers are in-process `Agent`s by
+default; `Workflow` is for the same steps over many items, when the user asks for it; `fleet`
+is for work that must outlive the session or that the user wants to talk to directly. The loop
+and the reasons behind every rule below are in `claude/agents/meta.md`; what a worker may run
+is in `claude/worker-spec.template.md`.
 
 ```
 claude --agent meta          # orchestrator: no Edit/Write, cannot drift into coding
@@ -61,7 +63,6 @@ fleet spawn --name N --dir PATH --spec FILE
   (jj snapshots files inside it); never `/tmp`, never loose in the `~/wkspace` root.
 - `blocked (permission prompt)` right after your `SendMessage` is that message — wait. With
   no `SendMessage` sent it is a real prompt that never clears — reap.
-- A task of a few tool calls goes to an in-process `Agent`, not `fleet`.
 
 ## Gotchas
 
