@@ -373,6 +373,30 @@
             touch "$out"
           '';
 
+          pi-agent-compat-tests = pkgs.runCommand "pi-agent-compat-tests"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.nodejs ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+            node --test pi/agent-compat/core.test.ts pi/agent-compat/index.test.ts
+            touch "$out"
+          '';
+
+          pi-bash-spill-tests = pkgs.runCommand "pi-bash-spill-tests"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.nodejs ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+            node --test pi/bash-spill/core.test.ts pi/bash-spill/index.test.ts
+            touch "$out"
+          '';
+
           pi-goal-tests = pkgs.runCommand "pi-goal-tests"
             {
               src = self;
