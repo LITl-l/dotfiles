@@ -27,7 +27,11 @@ let
   host = "127.0.0.1";
   port = 8080;
   # modules/pi.nix advertises this window to pi; change both together.
-  contextSize = 65536;
+  # 128K is what a 16 GB card holds: about 15.5 GB in use after a long prompt.
+  # Once the Windows desktop alone holds about 2.1 GB, some 0.3 GB spills into
+  # shared memory, with no slowdown seen. A game competes for the same VRAM and
+  # GPU; what --fit does then is untested.
+  contextSize = 131072;
   # The CPU build prefilled pi's ~11K-token first request at ~12 tok/s, about
   # 16 minutes before the first token. CUDA is still opt-in: elsewhere it would
   # put the CUDA libraries in the closure of a machine with no GPU to use them.
@@ -76,8 +80,8 @@ in
       ExecStart = lib.concatStringsSep " " ([
         "${engine.package}/bin/llama-server"
         "--models-preset ${modelsPreset}"
-        # Each model needs 9 to 12 GB of VRAM, so a second one cannot sit
-        # beside the first; switching unloads the old one instead.
+        # Each model needs about 14 GB of VRAM at this context, so a second one
+        # cannot sit beside the first; switching unloads the old one instead.
         "--models-max 1"
         "--no-mmproj"
         "--host ${host}"
@@ -92,10 +96,11 @@ in
         "-np 1"
         "--jinja"
         # No -ngl: the default --fit offloads every layer when VRAM allows
-        # and falls back to a partial offload when the Windows desktop holds
-        # more of the shared GPU, where a pinned -ngl would fail to load.
-        # q8_0 KV halves the cache (64K: 2.2 GB, not 4.4) for ~1.5% prefill;
-        # a quantized V cache requires flash attention.
+        # and can fall back to a partial offload, where a pinned -ngl would
+        # fail to load.
+        # q8_0 KV halves the cache for ~1.5% prefill. At 128K it still takes
+        # 4352 MiB, plus 512 MiB for the MTP draft head. A quantized V cache
+        # requires flash attention.
         "-fa on"
         "--cache-type-k q8_0"
         "--cache-type-v q8_0"

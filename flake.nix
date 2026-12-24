@@ -409,6 +409,21 @@
             touch "$out"
           '';
 
+          pi-local-compaction-tests = pkgs.runCommand "pi-local-compaction-tests"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.nodejs ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+            # The index test drives pi's real compact(), so a pi update that moves
+            # its arguments fails here rather than in a live session.
+            ln -s "${pkgs.pi-coding-agent}/lib/node_modules" node_modules
+            node --test pi/local-compaction/core.test.ts pi/local-compaction/index.test.ts
+            touch "$out"
+          '';
+
           # The CI job this replaces was called "Validate WezTerm Config" and
           # validated no WezTerm config: it listed eleven wezterm/*.lua files by
           # name and asserted each existed, then grepped for substrings. mux.lua,
