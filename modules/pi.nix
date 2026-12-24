@@ -27,7 +27,7 @@ in
   # its own store path with no ./core.ts beside it. recursive keeps the target a
   # real directory, which HM would otherwise refuse to replace with a symlink.
   home.file.".pi/agent/extensions/claude-vim.ts".source = ../pi/claude-vim.ts;
-  home.file.".pi/agent/extensions/agent-compat.ts".source = ../pi/agent-compat.ts;
+  home.file.".pi/agent/extensions/agent-compat" = { source = piExtensionDir "agent-compat"; recursive = true; };
   home.file.".pi/agent/extensions/assistant-insight/index.ts".text = builtins.replaceStrings
     [ "@PI_NODE_MODULES@" "@PI_ASSISTANT_INSIGHT_CORE@" ]
     [ "${pkgs.pi-coding-agent}/lib/node_modules" "${../pi/assistant-insight/core.ts}" ]
