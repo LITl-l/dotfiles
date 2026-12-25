@@ -127,14 +127,30 @@
   # there. This is what actually shrinks the live store between GC sweeps.
   nix.settings.auto-optimise-store = true;
 
-  # NixOS CUDA binary cache. cache.nixos.org cannot host CUDA builds — the
-  # redistributables are unfree — so without this every cudaSupport derivation
-  # compiles locally from source. The extra- prefixed spellings append at the
-  # nix.conf layer, which stays additive however nixpkgs happens to contribute
-  # cache.nixos.org and its signing key.
-  nix.settings.extra-substituters = [ "https://cache.nixos-cuda.org" ];
+  # Binary caches beyond cache.nixos.org. They have to be declared here: the
+  # daemon ignores a substituter that ~/.config/nix/nix.conf asks for unless the
+  # user is trusted or the system config lists it too. The extra- prefixed
+  # spellings append at the nix.conf layer, which stays additive however nixpkgs
+  # happens to contribute cache.nixos.org and its signing key.
+  #
+  # - cache.nixos-cuda.org: cache.nixos.org cannot host CUDA builds — the
+  #   redistributables are unfree — so without this every cudaSupport derivation
+  #   compiles locally from source.
+  # - wezterm.cachix.org: upstream's nightly builds of the flake that flake.nix
+  #   pins. They match only while that input keeps its own nixpkgs.
+  # - ryoppippi.cachix.org, pi.cachix.org: Claude Code and Pi, the same two that
+  #   home.nix lists in the user nix.conf.
+  nix.settings.extra-substituters = [
+    "https://cache.nixos-cuda.org"
+    "https://wezterm.cachix.org"
+    "https://ryoppippi.cachix.org"
+    "https://pi.cachix.org"
+  ];
   nix.settings.extra-trusted-public-keys = [
     "cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M="
+    "wezterm.cachix.org-1:kAbhjYUC9qvblTE+s7S+kl5XM1zVa4skO+E/1IDWdH0="
+    "ryoppippi.cachix.org-1:b2LbtWNvJeL/qb1B6TYOMK+apaCps4SCbzlPRfSQIms="
+    "pi.cachix.org-1:lGeoGJaZ5ZDabuRzkcD5EBTNnDM4HJ1vqeOxlWk1Flk="
   ];
 
   system.stateVersion = "25.05";
