@@ -27,7 +27,7 @@ function harness({ provider = "local-llama", level = "xhigh", answer = "## Goal\
     hasUI: true,
     ui: { notify: (message: string) => notifications.push(message) },
     isProjectTrusted: () => false,
-    model: { provider, id: "bonsai-2.5-27b", reasoning: true, contextWindow: 131072, maxTokens: 16384 },
+    model: { provider, id: "muse-glimmer-1.5-30b", reasoning: true, contextWindow: 131072, maxTokens: 32768 },
     modelRegistry: {
       streamSimple(_model: any, context: any, options: any) {
         requests.push({ prompt: JSON.stringify(context), options });
