@@ -1,0 +1,446 @@
+#!/usr/bin/env bash
+# local-video - text to video with sound on the local GPU (MiniMax H3)
+#
+#   local-video fetch [DIR]       get the models (31 GB); files found in DIR are
+#                                 hard-linked instead of downloaded
+#   local-video make [options]    make one clip, print its path
+#     --scene TEXT    what is seen, in English: style, camera, subject, action
+#     --say TEXT      spoken words, in their own language; --voice TEXT says who
+#                     speaks and how ("The old man with a hoarse voice")
+#     --look LOOK     natural (default): like plain documentary footage; cinematic;
+#                     none: only what --scene says, for animation and the like
+#     --sound TEXT    sounds; --music TEXT  music (default: none)
+#     --from CLIP     start from an earlier clip (its id, path, or "last"): all
+#                     that is not given here stays the same, the seed included
+#     --draft | --full   small preview, or 1280x704 (default: full)
+#                     --from a draft with --full keeps the draft's first frame
+#                     unless scene, look, seed or size change
+#     --seed N        another seed is another take
+#     --size WxH --frames N   other sizes (multiples of 32; 17k+5 frames, 24 per second)
+#     --json          read the options as a JSON object from stdin, and report
+#                     progress and the result as JSON lines; pi uses this
+#
+# llama-server's model is unloaded first and loads again on its next request.
+set -uo pipefail
+
+DATA=${LOCAL_VIDEO_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/local-video}
+CLIPS=${LOCAL_VIDEO_CLIPS:-$HOME/Videos/local-video}
+MODELS=$DATA/models
+SD_CLI=${SD_CLI:-sd-cli}
+# WSL2 puts the Windows driver's tools and libraries here, on no search path.
+GPU_LIBS=${GPU_LIBS:-/usr/lib/wsl/lib}
+LLAMA_URL=${LLAMA_URL:-http://127.0.0.1:8080}
+VRAM_FREE_MB=${VRAM_FREE_MB:-3500}   # "the GPU is free" means less than this in use
+VRAM_WAIT_S=${VRAM_WAIT_S:-30}     # how long an unloaded model may take to free it
+RAM_NEEDED_MB=${RAM_NEEDED_MB:-10500} # refuse to start with less than this
+RAM_FLOOR_MB=${RAM_FLOOR_MB:-1500}   # stop a run when less than this is left
+LIMIT_S=${LIMIT_S:-1200}
+STEPS=8
+SHIFT=6 # the video shift that the Turbo LoRA was trained with
+
+DIT=minimax_h3_fl2va_pruned-Q4_K.gguf
+TE=qwen3vl_32b_minimax_h3-Q2_K_M.gguf
+VAE=minimax_h3_video_vae_fp16.safetensors
+AVAE=minimax_h3_audio_vae_fp32.safetensors
+LORA=minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16
+
+# sha256, Hugging Face repository, revision, path
+FILES="\
+8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48 unsloth/MiniMax-H3-GGUF babc040eff0084465460ead58fdb8ec44296f8dd vae/$AVAE
+fb4c00361c94bad47f878d5e096c6cab2f45063b0968bd5756dcb7da6936f53e lightx2v/Minimax-h3-Turbo ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e $LORA.safetensors
+7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522 unsloth/MiniMax-H3-GGUF babc040eff0084465460ead58fdb8ec44296f8dd vae/$VAE
+dd948e08ad0ba3c71bd42f368e283dd82e790f5122a63b276e22a3e0283d0c10 unsloth/MiniMax-H3-GGUF babc040eff0084465460ead58fdb8ec44296f8dd $DIT
+a8ccadccd57ef34c838ffb8a7da8368bb554721b2760274a1d3b0df63960b997 unsloth/MiniMax-H3-GGUF babc040eff0084465460ead58fdb8ec44296f8dd $TE"
+
+json=0
+run_unit=
+run_pid=
+work=
+
+die() {
+  if ((json)); then
+    jq -cn --arg error "$*" '{error: $error}'
+  else
+    printf 'local-video: %s\n' "$*" >&2
+  fi
+  exit 1
+}
+
+usage() { sed -n '/^# local-video - /,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0"; }
+mem_mb() { awk '$1 == "MemAvailable:" {print int($2 / 1024)}' "${MEMINFO:-/proc/meminfo}"; }
+vram_mb() {
+  NIX_LD_LIBRARY_PATH=$GPU_LIBS timeout 5 "$GPU_LIBS/nvidia-smi" \
+    --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -n 1
+}
+
+# --- models ---------------------------------------------------------------
+
+verified() { grep -qxF "$1  $2" "$MODELS/SHA256SUMS" 2>/dev/null && [[ -s $MODELS/$2 ]]; }
+
+check_sum() { # check_sum SHA FILE
+  local got
+  got=$(nice sha256sum "$2") && [[ ${got%% *} == "$1" ]]
+}
+
+fetch() {
+  local from=${1:-} sha repo rev path name rc=0
+  mkdir -p "$MODELS" || exit 1
+  exec 8>"$MODELS/.lock"
+  flock -n 8 || die "another fetch is running"
+  while read -r sha repo rev path; do
+    name=${path##*/}
+    if verified "$sha" "$name"; then
+      echo "have $name"
+      continue
+    fi
+    if [[ -n $from && -s $from/$name ]] && check_sum "$sha" "$from/$name"; then
+      ln -f "$from/$name" "$MODELS/$name" || cp "$from/$name" "$MODELS/$name" || exit 1
+    else
+      # A finished part file cannot be resumed: the server refuses the range.
+      if [[ ! -s $MODELS/$name.part ]] || ! check_sum "$sha" "$MODELS/$name.part"; then
+        echo "downloading $name"
+        nice curl -fL --retry 5 --retry-delay 5 -C - -o "$MODELS/$name.part" \
+          "https://huggingface.co/$repo/resolve/$rev/$path" || { rc=1; continue; }
+      fi
+      if ! check_sum "$sha" "$MODELS/$name.part"; then
+        rm -f "$MODELS/$name.part"
+        echo "wrong checksum, deleted: $name" >&2
+        rc=1
+        continue
+      fi
+      mv "$MODELS/$name.part" "$MODELS/$name" || exit 1
+    fi
+    echo "$sha  $name" >>"$MODELS/SHA256SUMS"
+    echo "ok   $name"
+  done <<<"$FILES"
+  return "$rc"
+}
+
+# --- request --------------------------------------------------------------
+
+clip_file() { # the settings file of a clip given by id, path or "last"
+  local ref=$1 found
+  if [[ $ref == last ]]; then
+    found=$(find "$CLIPS" -maxdepth 1 -name '*.json' 2>/dev/null | sort | tail -n 1)
+  else
+    ref=${ref##*/}
+    found=$CLIPS/${ref%.*}.json
+  fi
+  [[ -n $found && -s $found ]] && printf '%s' "$found"
+}
+
+# Merges the request into the source clip's settings, and writes the prompt in
+# the form H3 was trained on.
+build_record() { # build_record REQUEST SOURCE RANDOM_SEED
+  jq -n --argjson request "$1" --argjson source "$2" --argjson random "$3" '
+    # Angle brackets mark speech for H3 and LoRA files for the engine.
+    def clean: tostring | gsub("[<>]"; "") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+    def sentence: clean | if test("[.!?。！？]$") then . else . + "." end;
+    def language:
+      if test("\\p{Hangul}") then "Korean"
+      elif test("[\\p{Hiragana}\\p{Katakana}\\p{Han}]") then "Japanese"
+      else "English" end;
+    # The style is named first; further on, a cartoon may be a poster on a wall.
+    def drawn: split(". ")[0] | test("\\b(anime|animation|animated|cartoon|manga|claymation|stop[- ]motion|pixel art|watercolou?r|hand[- ]drawn|cel[- ]shaded|illustration|paper[- ]?craft|oil painting|cgi|3d[- ]render(ed|ing)?|low[- ]poly)\\b"; "i");
+    def has_person: gsub("\\b(no|without( any)?) (people|persons?|pedestrians|humans)\\b"; ""; "i")
+      | test("\\b(([a-z]*wo)?m[ae]n|[a-z]*(fisher|police|sales|crafts)m[ae]n|persons?|people|boys?|girls?|child(ren)?|adults?|couple|grand(mother|father)|he|she|his|her|face|hands?)\\b"; "i");
+    # Style words that the model adds unasked; a wish for them is look: cinematic.
+    def plain: gsub("\\b(cinematic|(hyper[- ]?|ultra[- ]?|photo[- ]?)?realistic|photorealism|movie[- ]quality)\\b,? *"; ""; "i") | sub("^(and )? *"; "");
+    # Without a word on how it was filmed, H3 polishes live action until it looks
+    # artificial. Light, weather and surfaces are left to the scene, because the
+    # user may have asked for a sunset or for rain.
+    def filmed($look; $person):
+      if $look == "natural" then
+        "Live-action, unstaged documentary footage from a small news camera. " + (plain | sentence | (.[:1] | ascii_upcase) + .[1:])
+        + " Available light only, low contrast, natural slightly muted colours, slight sensor noise, no colour grading."
+        + (if $person then " Skin is matte and unretouched, with fine natural texture." else "" end)
+      elif $look == "cinematic" then "Live-action, cinematic film footage. " + sentence
+      else sentence end;
+    ($request | with_entries(select(.value != null and .value != ""))) as $r
+    | {draft: {width: 704, height: 384, frames: 124}, full: {width: 1280, height: 704, frames: 124}} as $sizes
+    # Clips made before there was a look have their style in the scene.
+    | {look: (if $source.scene then "none" else "natural" end), quality: "full", seed: $random,
+       sound: "Natural sounds that fit the scene.", music: "N/A", speech: []}
+      + ($source | {look, scene, speech, sound, music, seed, quality, width, height, frames} | with_entries(select(.value != null)))
+      + ($r | {look, scene, speech, sound, music, seed, quality} | with_entries(select(.value != null)))
+    | if $sizes[.quality] == null then error("quality must be draft or full") else . end
+    | if .look | IN("natural", "cinematic", "none") then . else error("look must be natural, cinematic or none") end
+    | . + (if $r.quality or .width == null then $sizes[.quality] else {} end)
+    | . + ($r | {width, height, frames} | with_entries(select(.value != null)))
+    | if (.scene // "") == "" then error("scene is missing") else . end
+    | if .look == "natural" and (.scene | tostring | drawn) then .look = "none" else . end
+    | if ([.width, .height, .frames, .seed] | all(type == "number" and . == floor and . >= 0)) then .
+      else error("seed, width, height and frames must be whole numbers") end
+    | .speech |= map({speaker: (.speaker // "The speaker" | clean), text: (.text | clean), language: (.language // (.text | language) | clean)})
+    | (.speech | map(.speaker) | reduce .[] as $s ([]; if index([$s]) then . else . + [$s] end)) as $speakers
+    | (.look as $look | (.speech | length > 0) as $speaks | .scene | clean | filmed($look; $speaks or has_person)) as $filmed
+    # Another size is another take, even with the same seed. So a full clip of an
+    # unchanged picture starts from the first frame of the draft that was seen.
+    | . + {first_frame: (if .quality == "full" and $r.width == null and $r.height == null
+          and .scene == $source.scene and .seed == $source.seed and .look == ($source.look // "none")
+          and (.width / .height * $source.height / $source.width | . > 0.85 and . < 1.18)
+        then (if $source.quality == "draft" then $source.id else $source.first_frame end) else null end)}
+    | . + {fps: 24, steps: $steps, source: ($source.id // null), model: "MiniMax H3 (Q4_K, 8-step Turbo LoRA v1.1 768p)", ai_generated: true}
+    | .prompt = "integrated_multimodal_description: [Shot 1] "
+        + ([$filmed] + (.speech | map(. as $line
+            | "\(.speaker) (S\(($speakers | index([$line.speaker])) + 1)) says: <d>[\(.language)] \(.text)</d>")) | join(" "))
+        + "\n\noverall_soundscape: \(.sound | sentence)"
+        + "\n\nnon_diegetic_music: \(if (.music | clean | ascii_downcase | IN("none", "n/a", "no music", "no")) then "N/A" else (.music | sentence) end)"
+  ' --argjson steps "$STEPS" 2>&1
+}
+
+# --- GPU handover ---------------------------------------------------------
+
+# Prints "id status" for each model that llama-server runs; fails when no
+# server answers.
+llama_models() {
+  curl -fsS -m 5 "$LLAMA_URL/models" 2>/dev/null |
+    jq -r '.data[] | select(.status.value | IN("loading", "loaded", "sleeping")) | "\(.id) \(.status.value)"'
+}
+
+llama_busy() { # llama_busy MODEL
+  curl -fsS -m 5 -G "$LLAMA_URL/slots" --data-urlencode "model=$1" -d autoload=false 2>/dev/null |
+    jq -e 'any(.is_processing)' >/dev/null
+}
+
+# llama-server's unload does not wait: it cuts off a running answer. So look
+# first. Asking a sleeping model for its slots would wake it.
+free_gpu() {
+  local list id status i used
+  if list=$(llama_models) && [[ -n $list ]]; then
+    while read -r id status; do
+      [[ $status == loading ]] &&
+        die "the local model is loading for another program; try again when it has answered"
+      if [[ $status == loaded ]]; then
+        # The slot of a request that has just ended is released a moment later.
+        for ((i = 0; ; i++)); do
+          llama_busy "$id" || break
+          ((i < 6)) || die "the local model is answering another program; try again when it is done"
+          sleep 0.5
+        done
+      fi
+      curl -fsS -m 10 -o /dev/null -H 'Content-Type: application/json' \
+        -d "$(jq -cn --arg model "$id" '{model: $model}')" "$LLAMA_URL/models/unload" 2>/dev/null ||
+        die "llama-server did not unload $id"
+    done <<<"$list"
+    # The model counts as loaded until its process has exited.
+    for ((i = 0; i < 80; i++)); do
+      [[ -z $(llama_models) ]] && break
+      sleep 0.25
+    done
+  fi
+  wait_vram "$VRAM_WAIT_S" && return
+  used=$(vram_mb)
+  [[ -n $used ]] || die "cannot read the GPU's memory use with $GPU_LIBS/nvidia-smi"
+  die "another program uses $used MB of GPU memory (a game?); close it and try again"
+}
+
+wait_vram() { # wait_vram SECONDS
+  local i used
+  for ((i = 0; i < $1 * 4; i++)); do
+    used=$(vram_mb)
+    [[ -n $used ]] && ((used < VRAM_FREE_MB)) && return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+# --- run ------------------------------------------------------------------
+
+stop_engine() {
+  [[ -n $run_pid ]] || return 0
+  systemctl --user kill -s KILL "$run_unit.scope" 2>/dev/null
+  kill -KILL "$run_pid" 2>/dev/null
+  wait "$run_pid" 2>/dev/null
+  run_pid=
+  # The next request loads the model again; it only fits once this is freed.
+  wait_vram 8
+}
+
+cleanup() {
+  trap '' INT TERM HUP PIPE
+  stop_engine
+  if [[ -n $work && -d $work ]]; then
+    [[ -s $work/engine.log ]] && mv -f "$work/engine.log" "$DATA/last-engine.log"
+    rm -rf "$work"
+  fi
+}
+
+progress() { # progress STEP SECONDS_LEFT
+  if ((json)); then
+    printf '{"step":%d,"steps":%d,"left_s":%d}\n' "$1" "$STEPS" "$2"
+  elif [[ -t 2 ]]; then
+    printf '\rstep %d of %d, about %d s left ' "$1" "$STEPS" "$2" >&2
+  fi
+}
+
+# Evaluation points of the Turbo LoRA: H3's uniform grid, shifted. The engine
+# derives the schedule of the sound from --flow-shift, so it gets both.
+sigmas() {
+  awk -v n="$STEPS" -v s="$SHIFT" 'BEGIN {for (i = 0; i < n; i++) {q = (n - i) / n; printf "%.6f,", s * q / (1 + (s - 1) * q)} print "0"}'
+}
+
+steps_done() {
+  tr '\r' '\n' <"$work/engine.log" | grep -oE "[0-9]+/$STEPS - +[0-9.]+(s/it|it/s)" |
+    awk -F/ '$1 + 0 > n {n = $1 + 0} END {print n + 0}'
+}
+
+first_frame() { # first_frame CLIP RECORD
+  local size
+  [[ -s $1 ]] || return 1
+  size=$(jq -r '"\(.width):\(.height)"' <<<"$2")
+  ffmpeg -v error -nostdin -y -i "$1" -frames:v 1 \
+    -vf "scale=$size:force_original_aspect_ratio=increase:flags=lanczos,crop=$size" \
+    "$work/first.png" 2>>"$work/engine.log" && [[ -s $work/first.png ]]
+}
+
+run_engine() { # run_engine RECORD
+  local width height frames seed prompt step_s decode_s ram_max pid
+  local image=() load_s=22
+  { read -r width; read -r height; read -r frames; read -r seed; } < <(jq -r '.width, .height, .frames, .seed' <<<"$1")
+  prompt=$(jq -r .prompt <<<"$1")
+  [[ -s $work/first.png ]] && image=(-i "$work/first.png") load_s=36
+  # Measured on an RTX 5070 Ti; only for the estimate before two steps are done.
+  read -r step_s decode_s < <(awk -v s="$((width * height * frames))" \
+    'BEGIN {r = s / (1280 * 704 * 124); print 38.8 * r ^ 1.3, int(8 + 18 * r)}')
+
+  # A cap below what is free now: if the watcher below is too slow, only the
+  # engine is OOM-killed, not the rest of the VM. setpriv ends the engine when
+  # this script dies without running its trap.
+  ram_max=$(($(mem_mb) - RAM_FLOOR_MB))
+  run_unit=local-video-$$
+  LD_LIBRARY_PATH=$GPU_LIBS systemd-run --user --scope --quiet --collect --unit="$run_unit" \
+    -p MemoryMax="${ram_max}M" -p MemorySwapMax=2G \
+    setpriv --pdeathsig KILL choom -n 1000 -- "$SD_CLI" -M vid_gen \
+    --diffusion-model "$MODELS/$DIT" --llm "$MODELS/$TE" --vae "$MODELS/$VAE" --audio-vae "$MODELS/$AVAE" \
+    --lora-model-dir "$MODELS" --mmap --max-vram -1 -t 8 --rng cpu \
+    --cfg-scale 1.0 --sampling-method euler --flow-shift "$SHIFT" --sigmas "$(sigmas)" --steps "$STEPS" \
+    -W "$width" -H "$height" --video-frames "$frames" --fps 24 -s "$seed" "${image[@]}" \
+    -p "$prompt <lora:$LORA:1>" -v -o "$work/clip.avi" >"$work/engine.log" 2>&1 8>&- 9>&- &
+  run_pid=$!
+  pid=$run_pid
+
+  local start=$SECONDS now step=0 seen=0 first_at=0 step_at=0 left tick=0
+  while kill -0 "$pid" 2>/dev/null; do
+    now=$((SECONDS - start))
+    (($(mem_mb) >= RAM_FLOOR_MB)) || die "stopped: the machine was running out of memory"
+    ((now <= LIMIT_S)) || die "stopped: not finished after $LIMIT_S s"
+    if ((tick++ % 4 == 0)); then
+      # Both do not fit on the card, and the other program's answer goes first.
+      [[ -z $(llama_models) ]] || die "stopped: another program started using the local model"
+      seen=$(steps_done)
+      if ((seen > step)); then
+        ((step == 0)) && first_at=$now
+        step=$seen step_at=$now
+      fi
+      left=$(awk -v n="$STEPS" -v k="$step" -v est="$step_s" -v first="$first_at" -v at="$step_at" \
+        -v now="$now" -v decode="$decode_s" -v before="$load_s" 'BEGIN {
+          if (k > 1) est = (at - first) / (k - 1)
+          s = (k ? 0 : before) + (n - k) * est + decode - (now - at)
+          least = (n - k > 1 ? (n - k - 1) * est : 0) + (k < n ? decode : 2)
+          printf "%d", (s > least ? s : least)}')
+      progress "$step" "$left"
+    fi
+    sleep 0.5
+  done
+  wait "$pid"
+  local rc=$?
+  run_pid=
+  if ((rc != 0)) || [[ ! -s $work/clip.avi ]]; then
+    ((rc == 137)) && die "the engine was killed (out of memory?); log: $DATA/last-engine.log"
+    die "the engine failed (exit $rc); log: $DATA/last-engine.log"
+  fi
+}
+
+make_clip() {
+  local request='{}' source='{}' from file record id out start=$SECONDS
+  local voice='' say='' arg key f sha first note
+  set_field() { request=$(jq -c --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$request"); }
+  set_number() {
+    [[ $2 =~ ^[0-9]{1,9}$ ]] || die "--$1 needs a whole number"
+    request=$(jq -c --arg k "$1" --argjson v "$((10#$2))" '.[$k] = $v' <<<"$request")
+  }
+  while (($#)); do
+    arg=$1
+    shift
+    case $arg in
+      --json) json=1; continue ;;
+      --draft | --full) set_field quality "${arg#--}"; continue ;;
+    esac
+    (($#)) || die "unknown option or missing value: $arg"
+    key=${arg#--}
+    case $arg in
+      --scene | --look | --sound | --music | --from) set_field "$key" "$1" ;;
+      --seed | --frames) set_number "$key" "$1" ;;
+      --size) set_number width "${1%x*}" && set_number height "${1#*x}" ;;
+      --say) say=$1 ;;
+      --voice) voice=$1 ;;
+      *) die "unknown option: $arg" ;;
+    esac
+    shift
+  done
+  if ((json)); then
+    request=$(jq -c 'if type == "object" then . else error("not an object") end' 2>/dev/null) ||
+      die "the request on stdin is not a JSON object"
+  elif [[ -n $say ]]; then
+    request=$(jq -c --arg text "$say" --arg speaker "${voice:-The speaker}" \
+      '.speech = [{speaker: $speaker, text: $text}]' <<<"$request")
+  fi
+
+  from=$(jq -r '.from // empty' <<<"$request")
+  if [[ -n $from ]]; then
+    file=$(clip_file "$from") || die "no earlier clip \"$from\" in $CLIPS"
+    source=$(jq -c . "$file") || die "cannot read $file"
+  fi
+  record=$(build_record "$request" "$source" "$((RANDOM * 32768 + RANDOM))") ||
+    die "${record#*): }"
+
+  while read -r sha _ _ f; do
+    verified "$sha" "${f##*/}" || die "the video models are missing; run in a shell: local-video fetch (31 GB)"
+  done <<<"$FILES"
+
+  mkdir -p "$DATA" "$CLIPS" || die "cannot create $DATA and $CLIPS"
+  exec 9>"$DATA/lock"
+  flock -n 9 || die "another clip is being made; one at a time"
+  # Left by a run that was killed; the lock says that none is active.
+  rm -rf "$DATA"/run.??????
+  (($(mem_mb) >= RAM_NEEDED_MB)) || die "only $(mem_mb) MB of memory is free, $RAM_NEEDED_MB MB is needed"
+
+  trap cleanup EXIT
+  trap 'exit 130' INT TERM HUP PIPE
+  work=$(mktemp -d "$DATA/run.XXXXXX") || die "cannot create a work directory in $DATA"
+  first=$(jq -r '.first_frame // empty' <<<"$record")
+  if [[ -n $first ]] && ! first_frame "$CLIPS/$first.mp4" "$record"; then
+    note="The video file of draft $first is missing, so this is a new take: framing and clothes can differ from the draft."
+    record=$(jq -c --arg note "$note" '.first_frame = null | .note = $note' <<<"$record")
+    ((json)) || printf 'local-video: %s\n' "$note" >&2
+  fi
+  free_gpu
+  run_engine "$record"
+
+  id=$(date +%Y%m%d-%H%M%S)
+  out=$CLIPS/$id.mp4
+  # The H3 licence asks that a published clip is disclosed as machine-generated.
+  nice ffmpeg -v error -nostdin -y -i "$work/clip.avi" -c:v libx264 -crf 17 -pix_fmt yuv420p \
+    -c:a aac -b:a 192k -movflags +faststart \
+    -metadata comment="AI-generated video (MiniMax H3)" -metadata description="AI-generated" \
+    "$work/clip.mp4" 2>>"$work/engine.log" || die "ffmpeg failed; log: $DATA/last-engine.log"
+  # Settings first: a clip without them could not be changed later.
+  record=$(jq --arg id "$id" --argjson took "$((SECONDS - start))" '{id: $id} + . + {took_s: $took}' <<<"$record")
+  if ! printf "%s\n" "$record" >"$CLIPS/$id.json" || ! mv "$work/clip.mp4" "$out"; then
+    die "cannot write to $CLIPS"
+  fi
+  if ((json)); then
+    jq -c --arg path "$out" '{clip: ({path: $path} + .)}' <<<"$record"
+  else
+    [[ -t 2 ]] && echo >&2
+    echo "$out"
+  fi
+}
+
+case ${1:-} in
+  fetch) shift; fetch "$@" ;;
+  make) shift; make_clip "$@" ;;
+  -h | --help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
