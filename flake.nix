@@ -461,6 +461,18 @@
             touch "$out"
           '';
 
+          pi-local-video-tests = pkgs.runCommand "pi-local-video-tests"
+            {
+              src = self;
+              nativeBuildInputs = [ pkgs.nodejs ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+            node --test pi/local-video/core.test.ts pi/local-video/index.test.ts
+            touch "$out"
+          '';
+
           # The CI job this replaces was called "Validate WezTerm Config" and
           # validated no WezTerm config: it listed eleven wezterm/*.lua files by
           # name and asserted each existed, then grepped for substrings. mux.lua,
@@ -901,6 +913,22 @@
             cd source
 
             bash tests/scripts/agents_test.sh "$PWD/scripts/agents"
+            touch "$out"
+          '';
+
+          # A stubbed GPU, llama-server and engine; ffmpeg is real, because the
+          # codecs and the AI-generated tag are what a player and a reader see.
+          local-video-selftest = pkgs.runCommand "local-video-selftest"
+            {
+              src = self;
+              nativeBuildInputs = with pkgs; [ bash curl ffmpeg-headless gawk jq util-linux ];
+            } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+            patchShebangs scripts/local-video tests/scripts/local_video_test.sh
+
+            bash tests/scripts/local_video_test.sh "$PWD/scripts/local-video"
             touch "$out"
           '';
 

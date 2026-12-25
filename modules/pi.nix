@@ -1,4 +1,4 @@
-{ pkgs, lib, ... }:
+{ config, pkgs, lib, ... }:
 
 let
   # Tests stay in the repo; only the files pi loads are linked. One source for
@@ -38,6 +38,8 @@ in
   home.file.".pi/agent/extensions/auto-model-router" = { source = piExtensionDir "auto-model-router"; recursive = true; };
   home.file.".pi/agent/extensions/subagents" = { source = piExtensionDir "subagents"; recursive = true; };
   home.file.".pi/agent/extensions/local-compaction" = { source = piExtensionDir "local-compaction"; recursive = true; };
+  # Its command only exists where modules/local-video.nix installs it.
+  home.file.".pi/agent/extensions/local-video" = lib.mkIf (localLlama && config.dotfiles.llamaCpp.cuda.enable) { source = piExtensionDir "local-video"; recursive = true; };
 
   # Reuse global Claude Code instructions as pi global instructions. Pi also
   # discovers project AGENTS.md/CLAUDE.md files automatically.
