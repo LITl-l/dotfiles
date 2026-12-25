@@ -31,9 +31,14 @@
     # Pinned to the commit the Windows WezTerm nightly was built from: the WSL
     # mux server and the Windows GUI refuse each other unless their codec
     # versions agree, and nixpkgs' 0-unstable build is not that commit.
+    #
+    # No nixpkgs.follows: wezterm.cachix.org holds builds made with the nixpkgs
+    # WezTerm itself locks, so following ours changes every hash and compiles
+    # WezTerm from source again on each nixpkgs update. Upstream pushes only its
+    # scheduled nightly build there, so a commit pinned here can still be absent
+    # and is then compiled once per pin.
     wezterm = {
       url = "github:wezterm/wezterm/661fc4d7ae80f59ee353d335d923f8f04d4d4fa7?dir=nix";
-      inputs.nixpkgs.follows = "nixpkgs";
     };
   };
 
