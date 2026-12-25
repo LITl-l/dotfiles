@@ -17,8 +17,6 @@ let
     "muse-glimmer-1.5-30b" = {
       hf-repo = "ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF";
       hf-file = "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_S.gguf";
-      # Pi's default model: load it at boot, not on pi's first request.
-      load-on-startup = true;
     };
     "muse-glimmer-1.5-30b-uncensored" = {
       hf-repo = "uep1up/Muse-Glimmer-1.5-30B-JA-EN-Abliterated-GGUF";
@@ -68,6 +66,10 @@ in
         # Each model needs about 12 GB of VRAM at this context, so a second one
         # cannot sit beside the first; switching unloads the old one instead.
         "--models-max 1"
+        # Free the VRAM when pi is idle: the card goes from 12.5 to 0.7 GB in use. The next
+        # request loads the model again and re-reads the conversation, about 24 s at
+        # 38K tokens, so this must outlast the pauses within a session.
+        "--sleep-idle-seconds 600"
         "--no-mmproj"
         "--host ${host}"
         "--port ${toString port}"
