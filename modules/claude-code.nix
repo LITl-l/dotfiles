@@ -26,6 +26,10 @@ in
   home.file.".claude/agents/meta.md".source = mkSymlink "${dotfilesClaudePath}/agents/meta.md";
   home.file.".claude/worker-spec.template.md".source = mkSymlink "${dotfilesClaudePath}/worker-spec.template.md";
 
+  # Link each skill by its own directory, never ~/.claude/skills itself: that is a real
+  # directory holding skills installed by other tools.
+  home.file.".claude/skills/web-ui-usability-gaps".source = mkSymlink "${dotfilesClaudePath}/skills/web-ui-usability-gaps";
+
   # `fleet` manages background agent sessions. Unlike the files above it is installed INTO
   # the store rather than symlinked out of it: an out-of-store symlink dangles on any
   # machine without this checkout, and a sandboxed build stats its inputs, so CI cannot
