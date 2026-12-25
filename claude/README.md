@@ -2,8 +2,9 @@
 
 This directory is linked into `~/.claude/` by `modules/claude-code.nix`. It holds
 `settings.json`, the global `CLAUDE.md`, hook scripts, the orchestrator agent
-(`agents/meta.md`), the worker spec template, and a local plugin marketplace. For how
-plugins, skills and marketplaces work in general, see the Claude Code docs.
+(`agents/meta.md`), the worker spec template, personal skills (`skills/`), and a local plugin
+marketplace. For how plugins, skills and marketplaces work in general, see the Claude Code
+docs.
 
 ## Local Marketplace Setup
 
@@ -104,7 +105,7 @@ Which mechanism a file gets depends on whether Claude Code writes it:
 | File | Linked by | Why |
 |------|-----------|-----|
 | Claude **writes** it — `settings.json`, `CLAUDE.md` | `ln -sfnT` in `home.activation.linkClaudeWritableConfig` | one hop, straight into the repo |
-| Claude only **reads** it — hooks, `agents/meta.md`, `worker-spec.template.md` | `home.file` + `mkOutOfStoreSymlink` | declarative; edits are live without a rebuild |
+| Claude only **reads** it — hooks, `agents/meta.md`, `worker-spec.template.md`, each `skills/<name>/` | `home.file` + `mkOutOfStoreSymlink` | declarative; edits are live without a rebuild |
 
 `mkOutOfStoreSymlink` is a two-hop chain through the read-only store. Claude Code writes
 `settings.json` and `CLAUDE.md` atomically (temp file beside the target, then
