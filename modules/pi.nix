@@ -13,7 +13,7 @@ let
   # pi keeps the user's own default and gets no provider pointing at nothing.
   localLlama = pkgs.stdenv.hostPlatform.isLinux;
   piSettings = lib.concatStringsSep " | " ([ ''.theme = "claude-code"'' ".enableSkillCommands = true" ]
-    ++ lib.optionals localLlama [ ''.defaultProvider = "local-llama"'' ''.defaultModel = "bonsai-2.5-27b"'' ]);
+    ++ lib.optionals localLlama [ ''.defaultProvider = "local-llama"'' ''.defaultModel = "muse-glimmer-1.5-30b"'' ]);
 in
 {
   # Pi coding-agent compatibility defaults for users migrating from Claude Code.
@@ -62,9 +62,9 @@ in
   '';
 
   # Keep existing pi settings/auth intact, but select the Claude Code-like theme
-  # and, where llama-server runs, start on the local Bonsai model.
-  # defaultThinkingLevel stays user-owned: local-llama maps every level it keeps
-  # visible to an effort Bonsai accepts.
+  # and, where llama-server runs, start on the local Muse Glimmer model.
+  # defaultThinkingLevel stays user-owned: pi moves a level that local-llama
+  # hides to the nearest one it offers.
   home.activation.setPiSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     settings="$HOME/.pi/agent/settings.json"
 
@@ -88,7 +88,7 @@ in
   #   1. Bump the OpenAI Codex GPT-5.4/GPT-5.5 context window from pi's default
   #      272K to the experimental 1M-token window.
   #   2. Register a `local-llama` provider that points at the llama-server user
-  #      service (see modules/llama-cpp.nix) serving the Bonsai 2.5 27B models
+  #      service (see modules/llama-cpp.nix) serving the Muse Glimmer 1.5 30B models
   #      as an OpenAI-compatible endpoint on 127.0.0.1:8080, on hosts that run it.
   # Existing custom providers or model settings are preserved.
   home.activation.setPiCodexContextWindow = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
@@ -138,20 +138,24 @@ in
       };
     }
 
-    // Nix owns the Bonsai entries, so they are rewritten whole; the pre-2.5
-    // bonsai-27b entry is dropped because llama-server no longer serves it.
+    // Nix owns the Muse Glimmer entries, so they are rewritten whole; the Bonsai
+    // entries are dropped because llama-server no longer serves them.
     // Other models a user added to local-llama are kept.
-    const bonsai = {
-      id: "bonsai-2.5-27b",
-      name: "Bonsai 2.5 27B (local)",
+    const museGlimmer = {
+      id: "muse-glimmer-1.5-30b",
+      name: "Muse Glimmer 1.5 30B (local)",
       reasoning: true,
-      // The chat template accepts low, medium and xhigh; minimal, high and
-      // max raise a template error, so pi must not offer them.
-      thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: null, xhigh: "xhigh" },
+      // The chat template raises an error for minimal and max. It has no off
+      // switch either: a request without an effort is answered at xhigh, so pi
+      // must not offer off.
+      thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh" },
       input: ["text"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: 131072,
-      maxTokens: 16384,
+      // At xhigh the thinking alone can pass 16K, which ends the run without an
+      // answer. 32K still fits between the point where pi/handoff moves work to
+      // a new session (80K) and pi's compaction (115K).
+      maxTokens: 32768,
       compat: {
         supportsStore: false,
         supportsDeveloperRole: false,
@@ -159,21 +163,16 @@ in
         supportsUsageInStreaming: true,
         supportsStrictMode: false,
         maxTokensField: "max_tokens",
-        // Effort goes to the template as a kwarg, which llama-server passes
-        // through verbatim; enable_thinking=false is the template's off switch.
         thinkingFormat: "chat-template",
-        chatTemplateKwargs: {
-          enable_thinking: { $var: "thinking.enabled" },
-          reasoning_effort: { $var: "thinking.effort", omitWhenOff: true },
-          preserve_thinking: true,
-        },
+        chatTemplateKwargs: { reasoning_effort: { $var: "thinking.effort" } },
       },
     };
-    const bonsaiModels = [
-      bonsai,
-      { ...bonsai, id: "bonsai-2.5-27b-uncensored", name: "Bonsai 2.5 27B Uncensored (local)" },
+    const museGlimmerModels = [
+      museGlimmer,
+      { ...museGlimmer, id: "muse-glimmer-1.5-30b-uncensored", name: "Muse Glimmer 1.5 30B Uncensored (local)" },
     ];
-    const ownedIds = new Set(["bonsai-27b", ...bonsaiModels.map((m) => m.id)]);
+    const droppedIds = ["bonsai-27b", "bonsai-2.5-27b", "bonsai-2.5-27b-uncensored"];
+    const ownedIds = new Set([...droppedIds, ...museGlimmerModels.map((m) => m.id)]);
     if (process.env.LOCAL_LLAMA === "1") {
       const existingLocal = config.providers["local-llama"];
       const localBase = (existingLocal && typeof existingLocal === "object" && !Array.isArray(existingLocal)) ? existingLocal : {};
@@ -184,7 +183,7 @@ in
         api: "openai-completions",
         apiKey: "local",
         baseUrl: "http://127.0.0.1:8080/v1",
-        models: [...otherModels, ...bonsaiModels],
+        models: [...otherModels, ...museGlimmerModels],
       };
     }
 

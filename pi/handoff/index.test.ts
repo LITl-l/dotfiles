@@ -30,7 +30,7 @@ function harness(options: any = {}) {
   const commands: Record<string, any> = {};
   const log = { notes: [] as string[], sent: [] as any[], requests: [] as any[], newSessions: [] as any[], switched: [] as string[], models: [] as any[] };
   const branch: any[] = options.branch ?? [user("please fix the parser"), assistant(9000), assistant(options.tokens ?? 85000, options.content)];
-  const model = options.model ?? { provider: "local-llama", id: "bonsai-2.5-27b", contextWindow: 131072 };
+  const model = options.model ?? { provider: "local-llama", id: "muse-glimmer-1.5-30b", contextWindow: 131072 };
   let idle = true;
   let tokens = options.tokens ?? 85000;
 
@@ -148,7 +148,7 @@ test("a long run ends on declined tool calls, switches and carries on", async ()
 
   const [{ parentSession, entries }] = h.log.newSessions;
   assert.equal(parentSession, join(h.cwd, "old.jsonl"));
-  assert.deepEqual(entries[0].data.model, { provider: "local-llama", id: "bonsai-2.5-27b" });
+  assert.deepEqual(entries[0].data.model, { provider: "local-llama", id: "muse-glimmer-1.5-30b" });
   assert.equal(entries[0].data.thinkingLevel, "xhigh");
   const [draft, kickoff] = h.log.sent;
   assert.equal(draft.draft, "half a thought");
@@ -325,7 +325,7 @@ test("the new session gets the model, thinking level, goal and router mode of th
 
   const next = harness({ cwd: h.cwd, branch: entries, model: { provider: "anthropic", id: "x", contextWindow: 1 } });
   await next.emit("session_start", { reason: "new" });
-  assert.deepEqual(next.log.models, [{ provider: "local-llama", id: "bonsai-2.5-27b" }, "xhigh"]);
+  assert.deepEqual(next.log.models, [{ provider: "local-llama", id: "muse-glimmer-1.5-30b" }, "xhigh"]);
   assert.equal(next.log.notes.length, 0);
 });
 
