@@ -54,6 +54,8 @@
           inputs.pi.overlays.default
           # crumb: in-repo context store-and-stub (pure-Go, builds on all platforms).
           (final: _prev: { crumb = final.callPackage ./pkgs/crumb { }; })
+          # rustxng: pinned upstream release binaries; not in nixpkgs.
+          (final: _prev: { rustxng = final.callPackage ./pkgs/rustxng { }; })
         ];
       });
 

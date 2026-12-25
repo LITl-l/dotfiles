@@ -79,6 +79,9 @@ in
     # crumb: in-repo, zero-dependency context store-and-stub (MCP server + CLI).
     # Pure-Go static binary built from ./pkgs/crumb.
     crumb
+
+    # rustxng: web search and page reading for pi (MCP server, see modules/pi.nix).
+    rustxng
   ];
 
   # Environment variables

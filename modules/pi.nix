@@ -51,6 +51,9 @@ in
   # ~/.pi/agent/mcp.json. lifecycle "lazy" means Pi only spawns the server when a
   # crumb tool is actually invoked. crumb is on PATH via home.packages and has no
   # telemetry, so no opt-out env is needed.
+  #
+  # rustxng gives every model web search, the local one included: pi has no
+  # search tool of its own, and rustxng needs no API key or running service.
   home.file.".pi/agent/mcp.json".text = ''
     {
       "mcpServers": {
@@ -58,6 +61,11 @@ in
           "command": "crumb",
           "args": ["mcp"],
           "lifecycle": "lazy"
+        },
+        "rustxng": {
+          "command": "rustxng",
+          "args": ["mcp"],
+          "description": "Search the web and read web pages, for current information"
         }
       }
     }
