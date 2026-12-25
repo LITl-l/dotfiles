@@ -50,7 +50,9 @@ export type RouterCommand =
   | { action: "help" };
 
 export const DEFAULT_ROUTER_CONFIG: RouterConfig = {
-  enabled: true,
+  // The profiles are hosted models: with the router on, work begun on the local model
+  // would go to a third party as soon as that provider is logged in.
+  enabled: false,
   defaultProfile: "fast",
   lockOnManualModelChange: true,
   notifyOnRoute: true,

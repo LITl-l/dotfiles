@@ -140,3 +140,7 @@ test("truncates status text on one line", () => {
   assert.equal(truncateSingleLine("one\n two\tthree", 20), "one two three");
   assert.equal(truncateSingleLine("1234567890", 6), "12345…");
 });
+
+test("a new session is not routed until the user turns the router on", () => {
+  assert.equal(reconstructRouterState([], DEFAULT_ROUTER_CONFIG).mode, "off");
+});

@@ -129,10 +129,26 @@ test("/router fast forces the fast profile and applies its model and thinking le
   }
 });
 
+test("an untouched session keeps its model whatever the prompt says", async () => {
+  const harness = createHarness();
+  try {
+    await harness.handlers.get("session_start")![0]!({}, harness.ctx);
+    await harness.handlers.get("before_agent_start")![0]!({ prompt: "Plan a complex refactor", systemPrompt: "base" }, harness.ctx);
+
+    assert.equal(harness.currentModel.provider, "anthropic");
+    assert.equal(harness.thinkingLevel, "medium");
+    assert.deepEqual(harness.notifications, []);
+    assert.equal(harness.statuses.get("auto-model-router"), "router: off");
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test("automatic routing applies the strong profile before complex planning prompts", async () => {
   const harness = createHarness();
   try {
     await harness.handlers.get("session_start")![0]!({}, harness.ctx);
+    await harness.commands.get("router").handler("auto", harness.ctx);
     const result = await harness.handlers.get("before_agent_start")![0]!({ prompt: "Plan a complex refactor", systemPrompt: "base" }, harness.ctx);
 
     assert.equal(result, undefined);
@@ -150,6 +166,7 @@ test("image prompts use an image-capable strong profile instead of the text-only
   const harness = createHarness();
   try {
     await harness.handlers.get("session_start")![0]!({}, harness.ctx);
+    await harness.commands.get("router").handler("auto", harness.ctx);
     await harness.handlers.get("before_agent_start")![0]!({
       prompt: "Describe this screenshot",
       images: [{ type: "image" }],
@@ -190,6 +207,7 @@ test("manual model selection locks automatic routing", async () => {
   const harness = createHarness();
   try {
     await harness.handlers.get("session_start")![0]!({}, harness.ctx);
+    await harness.commands.get("router").handler("auto", harness.ctx);
     await harness.handlers.get("model_select")![0]!({ source: "cycle", model: { provider: "anthropic", id: "claude-sonnet" } }, harness.ctx);
 
     assert.equal(harness.appended.at(-1)?.customType, AUTO_MODEL_ROUTER_ENTRY_TYPE);
