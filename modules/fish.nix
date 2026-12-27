@@ -9,6 +9,9 @@
       # Disable greeting
       set -g fish_greeting
 
+      # treg CLI (https://treg.to) — agent tool catalog
+      fish_add_path ~/.local/bin
+
       # Vi mode
       fish_vi_key_bindings
 
